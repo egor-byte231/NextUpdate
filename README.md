@@ -1,13 +1,7 @@
 # Next Update
 
-Новини України та світу. Сайт підключений до публічного API NewsBot: https://newsbot.fadehost.app/api/news.
+Публічна стрічка новин, Cloudflare Pages (Free), гілка `main`.
 
-## Cloudflare Pages (Free)
+NewsBot синхронізує до 250 останніх публічних дописів у `news-data/news.json` раз на хвилину за наявності змін. Сайт читає JSON та дозволені фото з GitHub; HTTP-сервер FadeHost не потрібен. Префікс [CF-Pages-Skip] пропускає збірку Pages для оновлень стрічки. Відображення може затримуватися через кеш GitHub.
 
-Cloudflare Dashboard → Workers & Pages → Create application → Pages → Import an existing Git repository. Дозволь доступ лише до NextUpdate, обери main. Project name: nextupdate (якщо вільний), framework preset None, build command exit 0, build output directory . (корінь). Запусти розгортання. Cloudflare видасть адресу *.pages.dev.
-
-На FadeHost у NewsBot потрібні NEWS_WEB_ENABLED=1, NEWS_SITE_NAME=Next Update, актуальна версія NewsBot та публічний HTTPS Web address. У NEWS_WEB_ORIGIN вкажи фактичну HTTPS-адресу Cloudflare, наприклад https://nextupdate.pages.dev; можна через кому додати https://egor-byte231.github.io, щоб залишити працювати обидва сайти. Без шляху та без токена. Після зміни змінної перезапусти бота.
-
-GitHub Pages також підтримується (Settings → Pages → Deploy from a branch → main → / (root) → Save), адреса https://egor-byte231.github.io/NextUpdate/.
-
-Токен бота й приватні дані не входять до цього репозиторію.
+Для налаштування у FadeHost: NEWS_GH_SYNC=1, NEWS_GH_TOKEN (приватний fine-grained PAT, лише NextUpdate, Contents Read and write), NEWS_WEB_ENABLED=0. Вимкнути Web address. Фото: NEWS_GH_MEDIA=1 і NEWS_WEB_MEDIA=1 лише за наявності прав на публічне збереження. Токен ніколи не додавати в репозиторій. Публічна Git-історія зберігає попередні версії навіть після видалення допису зі стрічки.
