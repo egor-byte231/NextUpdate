@@ -33,7 +33,7 @@ const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text!==undefined)n.textContent=text;return n};
 const state={category:"",q:"",page:1,more:false,serial:0};
 const articleId=new URL(location.href).searchParams.get("post");
-let apiBase="https://newsbot.fadehost.app/";
+const apiBase="https://raw.githubusercontent.com/egor-byte231/NextUpdate/news-data/";
 const apiURL=path=>new URL(path.replace(/^\//,""),apiBase).href;
 const dateformat=new Intl.DateTimeFormat("uk-UA",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Kyiv"});
 const clock=stamp=>dateformat.format(new Date(stamp*1000));
@@ -41,18 +41,40 @@ const safeLink=url=>{try{const u=new URL(url);return u.protocol==="https:"?u.hre
 const postLink=id=>"./?post="+encodeURIComponent(id);
 function meta(item){const n=el("div","meta");n.append(el("span","category",item.category||"Новини"),el("span","", "·"),el("time","",clock(item.sent)));return n}
 function titleLink(item,tag){const n=el(tag);const a=el("a","",item.title);a.href=postLink(item.id);n.append(a);return n}
-function image(item){if(!item.photo||!/^\/media\/\d+$/.test(item.photo))return null;const n=el("img");n.src=apiURL(item.photo);n.alt="Фото до новини";n.loading="lazy";n.addEventListener("error",()=>n.remove());return n}
+function image(item){if(!item.photo||!/^media\/[0-9]{1,14}-[a-f0-9]{16}\.(jpg|png)$/.test(item.photo))return null;const n=el("img");n.src=apiURL(item.photo);n.alt="Фото до новини";n.loading="lazy";n.addEventListener("error",()=>n.remove());return n}
 function card(item,lead=false){const n=el("article",lead?"lead":"card"),pic=image(item),body=el("div","content");if(pic)n.append(pic);body.append(meta(item),titleLink(item,lead?"h2":"h3"));if(item.body)body.append(el("p","",item.body));if(lead){const a=el("a","read","Читати новину →");a.href=postLink(item.id);body.append(a)}n.append(body);return n}
 function row(item){const n=el("div","row"),a=el("a","headline",item.title);a.href=postLink(item.id);n.append(meta(item),a);return n}
-async function api(url){const resp=await fetch(apiURL(url),{cache:"no-store",credentials:"omit"});if(!resp.ok)throw Error("HTTP "+resp.status);return resp.json()}
+let snapshot=null,pending=null,fetchedAt=0,stale=false;
+async function feed(){
+  if(snapshot&&Date.now()-fetchedAt<25000)return snapshot;
+  if(pending)return pending;
+  pending=(async()=>{try{
+    const r=await fetch(apiURL("news.json?v="+Math.floor(Date.now()/60000)),{cache:"no-store",credentials:"omit",signal:AbortSignal.timeout(15000)});
+    if(!r.ok)throw Error("HTTP "+r.status);
+    const d=await r.json();if(d.schema!==1||!Array.isArray(d.items)||!Array.isArray(d.categories))throw Error("Invalid feed");
+    d.items=d.items.slice(0,250).filter(i=>Number.isSafeInteger(i.id)&&typeof i.title==="string"&&Number.isFinite(i.sent));
+    d.categories=d.categories.filter(c=>typeof c==="string").slice(0,30);
+    snapshot=d;fetchedAt=Date.now();stale=false;return d;
+  }catch(e){if(snapshot){stale=true;return snapshot}throw e}finally{pending=null}})();
+  return pending;
+}
+async function api(url){
+  const d=await feed(),u=new URL(url,location.origin);
+  if(u.pathname==="/api/info")return d;
+  const match=u.pathname.match(/^\/api\/news\/(\d+)$/);
+  if(match){const item=d.items.find(i=>String(i.id)===match[1]);if(!item)throw Error("Not found");return item}
+  const c=u.searchParams.get("category")||"",q=(u.searchParams.get("q")||"").toLocaleLowerCase("uk"),page=Math.max(1,Number(u.searchParams.get("page"))||1);
+  const items=d.items.filter(i=>(!c||i.category===c)&&(!q||[i.title,i.body,i.quote,i.source].join(" ").toLocaleLowerCase("uk").includes(q)));
+  return {items:items.slice((page-1)*24,page*24),more:items.length>page*24,updated:d.updated,stale};
+}
 function updateFilters(){for(const b of $("filters").children){const selected=b.dataset.category===state.category;b.classList.toggle("active",selected);b.setAttribute("aria-pressed",String(selected))}}
 function filters(categories){for(const c of ["",...categories]){const b=el("button","",c||"Усі новини");b.dataset.category=c;b.addEventListener("click",()=>{if(articleId){location.href="./?category="+encodeURIComponent(c);return}state.category=c;state.page=1;updateFilters();load()});$("filters").append(b)}updateFilters()}
 async function load(silent=false){const serial=++state.serial;const q=new URLSearchParams({category:state.category,q:state.q,page:String(state.page)});try{const d=await api("/api/news?"+q);if(serial!==state.serial)return;state.more=d.more;const items=d.items,home=!state.category&&!state.q&&state.page===1&&items.length>0;
 $("heading").textContent=state.category||"Останні новини";$("featured").hidden=!home;$("empty").hidden=items.length>0;$("empty").textContent=state.q?"За цим запитом нічого не знайдено.":"Новини ще не опубліковані. Стрічка оновиться автоматично.";
 const remaining=home?items.slice(5):items;$("archive").hidden=remaining.length===0;$("listheading").textContent=home?"Більше новин":"Новини";
 $("lead").replaceChildren();$("latest").replaceChildren();if(home){$("lead").append(card(items[0],true));const others=items.slice(1,5);if(others.length)$("latest").append(...others.map(row));else $("latest").append(el("p","status","Наступні новини з’являться тут."))}
-$("grid").replaceChildren(...remaining.map(x=>card(x)));$("pagination").hidden=!(d.more||state.page>1);$("prev").disabled=state.page===1;$("next").disabled=!d.more;$("page").textContent="Сторінка "+state.page;$("status").textContent="Оновлено "+new Intl.DateTimeFormat("uk-UA",{hour:"2-digit",minute:"2-digit"}).format(new Date());
-}catch(e){if(serial!==state.serial)return;if(!silent){$("empty").hidden=false;$("empty").textContent="Стрічка поки недоступна. Новини з’являться, коли сервер бота буде онлайн."}$("status").textContent="Очікуємо підключення до сервера новин."}}
+$("grid").replaceChildren(...remaining.map(x=>card(x)));$("pagination").hidden=!(d.more||state.page>1);$("prev").disabled=state.page===1;$("next").disabled=!d.more;$("page").textContent="Сторінка "+state.page;$("status").textContent=(d.stale?"Збережена стрічка · ":"")+(d.updated?"Синхронізовано "+clock(d.updated):"Очікуємо першу публікацію");
+}catch(e){if(serial!==state.serial)return;if(!silent){$("empty").hidden=false;$("empty").textContent="Стрічка поки недоступна. Спробуйте відкрити сторінку пізніше."}$("status").textContent="Не вдалося завантажити стрічку."}}
 async function detail(){ $("home").hidden=true;$("detail").hidden=false;try{if(!/^\d+$/.test(articleId))throw Error();const d=await api("/api/news/"+articleId);const n=el("article","article");n.append(meta(d),el("h1","",d.title));const pic=image(d);if(pic)n.append(pic);if(d.body)n.append(el("p","",d.body));if(d.quote)n.append(el("blockquote","",d.quote));const source=el("div","source","Джерело: ");const url=safeLink(d.source_url);if(url){const a=el("a","",d.source||"Першоджерело");a.href=url;a.target="_blank";a.rel="noopener noreferrer";source.append(a)}else source.append(document.createTextNode(d.source||"Редакція"));if(d.edited)source.append(el("span",""," · Оновлено "+clock(d.edited)));n.append(source);$("article").replaceChildren(n);document.title=d.title+" | "+$("brand").textContent}catch{$("article").replaceChildren(el("div","empty","Новину не знайдено або вона була видалена."))}}
 let timer;
 $("search").addEventListener("input",e=>{clearTimeout(timer);timer=setTimeout(()=>{state.q=e.target.value.trim();state.page=1;load()},260)});
