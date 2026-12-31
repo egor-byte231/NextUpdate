@@ -38,6 +38,7 @@ const apiURL=path=>new URL(path.replace(/^\//,""),apiBase).href;
 const dateformat=new Intl.DateTimeFormat("uk-UA",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Kyiv"});
 const clock=stamp=>dateformat.format(new Date(stamp*1000));
 const safeLink=url=>{try{const u=new URL(url);return u.protocol==="https:"?u.href:null}catch{return null}};
+function updateTelegram(url){const a=$("telegram");const link=safeLink(url);if(link&&new URL(link).hostname==="t.me"){a.href=link;a.hidden=false}else{a.hidden=true;a.removeAttribute("href")}}
 const postLink=id=>"./?post="+encodeURIComponent(id);
 function meta(item){const n=el("div","meta");n.append(el("span","category",item.category||"Новини"),el("span","", "·"),el("time","",clock(item.sent)));return n}
 function titleLink(item,tag){const n=el(tag);const a=el("a","",item.title);a.href=postLink(item.id);n.append(a);return n}
@@ -54,7 +55,7 @@ async function feed(){
     const d=await r.json();if(d.schema!==1||!Array.isArray(d.items)||!Array.isArray(d.categories))throw Error("Invalid feed");
     d.items=d.items.slice(0,250).filter(i=>Number.isSafeInteger(i.id)&&typeof i.title==="string"&&Number.isFinite(i.sent));
     d.categories=d.categories.filter(c=>typeof c==="string").slice(0,30);
-    snapshot=d;fetchedAt=Date.now();stale=false;return d;
+    snapshot=d;fetchedAt=Date.now();stale=false;updateTelegram(d.telegram);return d;
   }catch(e){if(snapshot){stale=true;return snapshot}throw e}finally{pending=null}})();
   return pending;
 }
@@ -75,7 +76,7 @@ const remaining=home?items.slice(5):items;$("archive").hidden=remaining.length==
 $("lead").replaceChildren();$("latest").replaceChildren();if(home){$("lead").append(card(items[0],true));const others=items.slice(1,5);if(others.length)$("latest").append(...others.map(row));else $("latest").append(el("p","status","Наступні новини з’являться тут."))}
 $("grid").replaceChildren(...remaining.map(x=>card(x)));$("pagination").hidden=!(d.more||state.page>1);$("prev").disabled=state.page===1;$("next").disabled=!d.more;$("page").textContent="Сторінка "+state.page;$("status").textContent=(d.stale?"Збережена стрічка · ":"")+(d.updated?"Синхронізовано "+clock(d.updated):"Очікуємо першу публікацію");
 }catch(e){if(serial!==state.serial)return;if(!silent){$("empty").hidden=false;$("empty").textContent="Стрічка поки недоступна. Спробуйте відкрити сторінку пізніше."}$("status").textContent="Не вдалося завантажити стрічку."}}
-async function detail(){ $("home").hidden=true;$("detail").hidden=false;try{if(!/^\d+$/.test(articleId))throw Error();const d=await api("/api/news/"+articleId);const n=el("article","article");n.append(meta(d),el("h1","",d.title));const pic=image(d);if(pic)n.append(pic);if(d.body)n.append(el("p","",d.body));if(d.quote)n.append(el("blockquote","",d.quote));const source=el("div","source","Джерело: ");const url=safeLink(d.source_url);if(url){const a=el("a","",d.source||"Першоджерело");a.href=url;a.target="_blank";a.rel="noopener noreferrer";source.append(a)}else source.append(document.createTextNode(d.source||"Редакція"));if(d.edited)source.append(el("span",""," · Оновлено "+clock(d.edited)));n.append(source);$("article").replaceChildren(n);document.title=d.title+" | "+$("brand").textContent}catch{$("article").replaceChildren(el("div","empty","Новину не знайдено або вона була видалена."))}}
+async function detail(){ $("home").hidden=true;$("detail").hidden=false;try{if(!/^\d+$/.test(articleId))throw Error();const d=await api("/api/news/"+articleId);const n=el("article","article");n.append(meta(d),el("h1","",d.title));const pic=image(d);if(pic)n.append(pic);if(d.body)n.append(el("p","",d.body));if(d.quote)n.append(el("blockquote","",d.quote));const source=el("div","source","Джерело: ");const url=safeLink(d.source_url);if(url){const a=el("a","",d.source||"Першоджерело");a.href=url;a.target="_blank";a.rel="noopener noreferrer";source.append(a)}else source.append(document.createTextNode(d.source||"Редакція"));if(d.edited)source.append(el("span",""," · Оновлено "+clock(d.edited)));n.append(source);$("article").replaceChildren(n);document.title=d.title+" | "+$("brand").textContent}catch{$("article").replaceChildren(el("div","empty","Новина ще синхронізується, була видалена або вже не входить до останніх 250 публікацій."))}}
 let timer;
 $("search").addEventListener("input",e=>{clearTimeout(timer);timer=setTimeout(()=>{state.q=e.target.value.trim();state.page=1;load()},260)});
 $("prev").onclick=()=>{if(state.page>1){state.page--;load();window.scrollTo(0,0)}};
@@ -84,6 +85,6 @@ $("theme").onclick=()=>{document.documentElement.classList.toggle("dark");try{lo
 try{if(localStorage.getItem("news-theme")==="dark"||(!localStorage.getItem("news-theme")&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("dark")}catch{}
 $("date").textContent=new Intl.DateTimeFormat("uk-UA",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"Europe/Kyiv"}).format(new Date());
 state.category=new URL(location.href).searchParams.get("category")||"";
-(async()=>{try{const info=await api("/api/info");if(info.telegram&&safeLink(info.telegram)){$("telegram").href=info.telegram;$("telegram").hidden=false}filters(info.categories)}catch{filters(["Україна","Світ","Політика","Війна","Економіка","Події","Технології","Розваги","Спорт"])}if(articleId)detail();else{load();setInterval(()=>{if(!document.hidden)load(true)},30000)}})();
+(async()=>{try{const info=await api("/api/info");updateTelegram(info.telegram);filters(info.categories)}catch{filters(["Україна","Світ","Політика","Війна","Економіка","Події","Технології","Розваги","Спорт"])}if(articleId)detail();else{load();setInterval(()=>{if(!document.hidden)load(true)},30000)}})();
 </script>
 </body></html>
