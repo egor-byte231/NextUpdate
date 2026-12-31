@@ -15,8 +15,16 @@ async function initialize(id,forceWasm=false){
  let lastError;
  for(const provider of order){
   try{
-   send('progress',id,{message:'Завантаження Supertonic 3 · '+provider.toUpperCase()+'…'});
-   const result=await loadTextToSpeech(root+'/onnx',{executionProviders:[provider],graphOptimizationLevel:'all'},(name,current,total)=>send('progress',id,{message:'Завантаження моделі '+current+'/'+total+' · '+name+'…'}));
+   send('progress',id,{stage:'Завантаження моделі',percent:null,message:'Supertonic 3 · '+provider.toUpperCase()+'…'});
+   const result=await loadTextToSpeech(root+'/onnx',{executionProviders:[provider],graphOptimizationLevel:'all'},(name,current,total,detail)=>{
+    const prefix='Файл '+current+'/'+total+' · '+name;
+    if(detail?.phase==='download'){
+      const mb=n=>(n/1048576).toFixed(1)+' МБ';
+      send('progress',id,{stage:'Завантаження моделі',percent:detail.total?Math.min(100,100*detail.received/detail.total):null,message:prefix+' · '+mb(detail.received)+(detail.total?' / '+mb(detail.total):'')});
+    }else if(detail?.phase==='prepare'){
+      send('progress',id,{stage:'Підготовка моделі',percent:null,message:prefix+' · запуск ONNX…'});
+    }else send('progress',id,{stage:'Завантаження моделі',percent:null,message:prefix+'…'});
+   });
    model=result.textToSpeech;backend=provider;return model;
   }catch(e){lastError=e;await release();}
  }
@@ -24,16 +32,18 @@ async function initialize(id,forceWasm=false){
 }
 async function speak(id,parts,voice,quality,speed,forceWasm=false){
  const tts=await initialize(id,forceWasm);
- if(!styles.has(voice)){send('progress',id,{message:'Завантаження чоловічого голосу '+voice+'…'});styles.set(voice,await loadVoiceStyle([root+'/voice_styles/'+voice+'.json']));}
+ if(!styles.has(voice)){send('progress',id,{stage:'Завантаження голосу',percent:null,message:'Чоловічий голос '+voice+'…'});styles.set(voice,await loadVoiceStyle([root+'/voice_styles/'+voice+'.json']));}
  const style=styles.get(voice);const result=[];
  for(let i=0;i<parts.length;i++){
-  const data=await tts.call(parts[i],'uk',style,quality,speed,0.2,(step,total)=>send('progress',id,{message:'Озвучення '+(i+1)+'/'+parts.length+' · '+step+'/'+total+' · '+backend.toUpperCase()}));
+  send('progress',id,{stage:'Озвучення',percent:100*i/parts.length,message:'Фрагмент '+(i+1)+'/'+parts.length+' · '+backend.toUpperCase()});
+  const data=await tts.call(parts[i],'uk',style,quality,speed,0.2,(step,total)=>send('progress',id,{stage:'Озвучення',percent:100*(i+.85*(step-1)/total)/parts.length,message:'Фрагмент '+(i+1)+'/'+parts.length+' · крок '+step+'/'+total+' · '+backend.toUpperCase()}));
   const len=Math.min(data.wav.length,Math.floor(tts.sampleRate*data.duration[0]));
   if(!Number.isFinite(len)||len<1||len>tts.sampleRate*60)throw new Error('Модель повернула некоректну тривалість');
   const pause=i<parts.length-1?Math.round(tts.sampleRate*.15):0;
   const samples=new Float32Array(len+pause);
   for(let j=0;j<len;j++){const v=data.wav[j];samples[j]=Number.isFinite(v)?Math.max(-1,Math.min(1,v)):0}
   result.push({samples,sampleRate:tts.sampleRate});
+  send('progress',id,{stage:'Озвучення',percent:100*(i+1)/parts.length,message:'Готово фрагментів: '+(i+1)+'/'+parts.length});
  }
  return result;
 }
@@ -48,7 +58,7 @@ self.onmessage=async({data:d})=>{
   let result;
   try{result=await speak(id,parts,voice,quality,speed)}catch(e){
    if(backend!=='webgpu')throw e;
-   send('progress',id,{message:'WebGPU недоступний. Повторюю через процесор…'});
+   send('progress',id,{stage:'Повторне завантаження',percent:null,message:'WebGPU недоступний. Повторюю через процесор…'});
    await release();result=await speak(id,parts,voice,quality,speed,true);
   }
   self.postMessage({type:'done',id,clips:result,backend},result.map(c=>c.samples.buffer));
