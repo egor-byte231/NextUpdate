@@ -1,10 +1,9 @@
 # Next Update Studio
-Private Cloudflare Pages project from branch `studio` of NextUpdate. No changes to main.
+Private Cloudflare Pages project from branch `studio` of NextUpdate.
 ## Deploy
-Create a **new Pages project** connected to this repo. Production branch: studio. Root directory: studio. Framework preset: None. Build command: leave empty. Build output directory: public.
-Set **encrypted secrets** in Pages Settings → Variables and Secrets:
-- STUDIO_PASSWORD: a long random ASCII password (at least 16 characters, unique).
-- STUDIO_USERNAME: optional ASCII username, default admin.
-- GOOGLE_SERVICE_ACCOUNT_JSON: complete Google Cloud service account key JSON. Enable Cloud Text-to-Speech API, billing, and grant the service account only the permissions needed to synthesize speech and use the quota project. Never commit secrets.
-Redeploy after configuring secrets. Ensure Pages Functions are deployed and configure fail-closed behavior on quota exhaustion. The app deliberately refuses access if the password is missing. Do not expose a preview environment with separate weaker settings. Use HTTPS only.
-The voice API calls Google Cloud TTS Chirp 3 HD; Google billing and quotas apply. Generate per sentence, not streaming. Each response is only available to authenticated editor. Use a single editor account, and set a Cloudflare rate limit if needed. Import only already published general news from the fixed NextUpdate public snapshot, without copying external media. The editor must verify accuracy and own/hold rights to local media. No automatic social publishing. Rendering is real time in Chrome using MediaRecorder, 720p, MP4 when supported or WebM as fallback; video files are muted. Uploaded audio is supported without timed captions. All exports stay on the device.
+Cloudflare Pages: branch studio, root directory studio, framework None, build command empty, build output directory public.
+Set encrypted secret `STUDIO_PASSWORD` (long unique password, minimum 16 ASCII characters). Optional `STUDIO_USERNAME` defaults to admin. Redeploy after changing secrets. Ensure Pages Functions are deployed and fail closed on quota exhaustion. HTTPS only.
+## Free local Ukrainian speech
+Supertonic 3 (male M1–M5, language uk) replaces Google Chirp. No API credentials, account, card, or cloud synthesis. The old /api/speak returns 410. If a Google secret was configured, remove it.
+The app fetches public model files from the archived Hugging Face model at pinned revision aafc6e32416a594460b32413efc49d7fe4ce6d46 and ONNX Runtime Web 1.22.0 from jsDelivr. Model weights total approximately 400 MB; first load requires network, browser HTTP cache may reuse downloads. Text and generated audio stay in the local browser worker; short segments, WebGPU with WASM fallback, cancellation, voice sample, speed, quality. Browser memory/performance and GPU capabilities vary. Model weights license Open RAIL-M; user must accept terms before synthesis. Code adapted from MIT-licensed Supertonic example; included notices under public/licenses/.
+Import only already published general news from the fixed NextUpdate public snapshot, without copying external media. The editor must verify accuracy and own/hold rights to local media. No automatic social publishing. Rendering is real time in Chrome using MediaRecorder, 720p, MP4 when supported or WebM as fallback; video files are muted. Uploaded audio is supported without timed captions. All exports stay on the device.
