@@ -1,10 +1,10 @@
 "use strict";
 const $=id=>document.getElementById(id), canvas=$("canvas"),ctx=canvas.getContext("2d");
-let news=[],selected=null,clips=[],segments=[],total=0,audioCtx,visual=null,visualURL=null,outputURL=null,busy=false,running=false,stopRequested=false,activeSources=[],raf=0,recorder=null;
+let news=[],selected=null,clips=[],segments=[],total=0,audioCtx,visual=null,visualURL=null,outputURL=null,busy=false,running=false,stopRequested=false,activeSources=[],raf=0,recorder=null,worker=null,workerPending=null,workerSeq=0,sampleSource=null,sampleStop=null,voiceBusy=false;
 const clock=s=>Math.floor(s/60).toString().padStart(2,"0")+":"+Math.floor(s%60).toString().padStart(2,"0");
 const say=s=>{$("message").textContent=s};
 function state(s){$("state").textContent=s}
-function buttons(){const ready=clips.length>0&&!busy&&!running;$("speak").disabled=busy||running||!$("script").value.trim();$("play").disabled=!ready;$("render").disabled=!ready||!$("verified").checked||(visual&&!$("rights").checked);$("stop").disabled=!running;for(const id of ["title","script","format","voice","media","audio","subs","rights","verified","manual","remove"])$(id).disabled=busy||running||(id==="remove"&&!visual);$("refresh").disabled=busy||running}
+function buttons(){const ready=clips.length>0&&!busy&&!running;$("speak").disabled=busy||running||!$("script").value.trim()||!$("modelTerms").checked;$("sample").disabled=busy||running||!$("modelTerms").checked;$("cancelVoice").hidden=!voiceBusy;$("play").disabled=!ready;$("render").disabled=!ready||!$("verified").checked||(visual&&!$("rights").checked);$("stop").disabled=!running;for(const id of ["title","script","format","voice","quality","speed","modelTerms","media","audio","subs","rights","verified","manual","remove"])$(id).disabled=busy||running||(id==="remove"&&!visual);$("refresh").disabled=busy||running}
 function resetOutput(){if(outputURL)URL.revokeObjectURL(outputURL);outputURL=null;$("download").hidden=true}
 function resetAudio(){clips=[];segments=[];total=0;$("duration").textContent="—";$("progress").value=0;$("clock").textContent="00:00";resetOutput();state("Чернетка");draw(0);buttons()}
 function edit(){ $("count").textContent=$("script").value.length+" / 1800";$("verified").checked=false;resetAudio() }
@@ -23,8 +23,52 @@ async function context(){if(!audioCtx)audioCtx=new (window.AudioContext||window.
 function loadFeed(){ $("feedstatus").textContent="Завантаження…";fetch("/api/news",{cache:"no-store"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Стрічка недоступна");news=d.items||[];$("feedstatus").textContent=news.length?news.length+" доступних новин":"Поки немає матеріалів для відео.";showFeed()}).catch(e=>{$("feedstatus").textContent=e.message;news=[];showFeed()})}
 function showFeed(){const q=$("search").value.toLocaleLowerCase("uk");$("feed").replaceChildren();for(const n of news.filter(i=>(i.title+" "+i.body).toLocaleLowerCase("uk").includes(q))){const b=document.createElement("button");b.className="news"+(selected?.id===n.id?" selected":"");const s=document.createElement("small");s.textContent=n.category+(n.sent?" · "+new Date(n.sent*1000).toLocaleTimeString("uk-UA",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/Kyiv"}):"");b.append(s,document.createTextNode(n.title));b.onclick=()=>{if(busy||running)return;selected=n;$("title").value=n.title;$("script").value=(n.title+". "+n.body).slice(0,1800);edit();showFeed()};$("feed").append(b)}}
 $("refresh").onclick=loadFeed;$("search").oninput=showFeed;$("manual").onclick=()=>{if(busy||running)return;selected=null;$("title").value="";$("script").value="";edit();showFeed();$("title").focus()};
-$("title").oninput=()=>{$("verified").checked=false;resetOutput();draw(0);buttons()};$("script").oninput=edit;$("voice").onchange=resetAudio;$("format").onchange=()=>{[canvas.width,canvas.height]=$("format").value==="wide"?[1280,720]:[720,1280];resetOutput();draw(0)};$("subs").onchange=()=>{resetOutput();draw(0)};for(const id of ["rights","verified"])$(id).onchange=buttons;
-$("speak").onclick=async()=>{if(busy||running)return;const parts=split($("script").value);if(!parts.length||parts.length>24||parts.some(s=>s.length>350)){say("Скороти сценарій або поділи довгі речення.");return}resetAudio();busy=true;buttons();state("Озвучення…");say("Google створює голос. Залиш вкладку відкритою.");try{const ac=await context();const r=await fetch("/api/speak",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({voice:$("voice").value,segments:parts})});const d=await r.json();if(!r.ok)throw Error(d.error||"Помилка озвучення");if(!Array.isArray(d.clips)||d.clips.length!==parts.length)throw Error("Некоректна відповідь TTS");clips=await Promise.all(d.clips.map(s=>ac.decodeAudioData(Uint8Array.from(atob(s),c=>c.charCodeAt(0)).buffer)));segments=parts;total=clips.reduce((n,x)=>n+x.duration,0);$("duration").textContent=clock(total);state("Озвучено");say("Озвучення готове. Можна переглянути та створити відео.")}catch(e){resetAudio();say(e.message)}finally{busy=false;buttons();draw(0)}};
+$("title").oninput=()=>{$("verified").checked=false;resetOutput();draw(0);buttons()};$("script").oninput=edit;$("voice").onchange=resetAudio;$("quality").onchange=resetAudio;$("speed").onchange=resetAudio;$("modelTerms").onchange=buttons;$("format").onchange=()=>{[canvas.width,canvas.height]=$("format").value==="wide"?[1280,720]:[720,1280];resetOutput();draw(0)};$("subs").onchange=()=>{resetOutput();draw(0)};for(const id of ["rights","verified"])$(id).onchange=buttons;
+function stopWorker(reason="Скасовано."){
+ if(worker)worker.terminate();worker=null;
+ const p=workerPending;workerPending=null;if(p)p.reject(new Error(reason));
+}
+function workerInstance(){
+ if(worker)return worker;
+ worker=new Worker("/tts-worker.js",{type:"module"});
+ worker.onmessage=({data:d})=>{
+  if(!workerPending||d.id!==workerPending.id)return;
+  if(d.type==="progress"){say(d.message);return}
+  const p=workerPending;workerPending=null;
+  if(d.type==="done")p.resolve(d);else p.reject(new Error(d.message||"Помилка озвучення."));
+ };
+ worker.onerror=()=>stopWorker("Не вдалося завантажити модель. Перевір Wi-Fi та відкрий Studio у Chrome.");
+ worker.onmessageerror=()=>stopWorker("Помилка обміну з моделлю.");
+ return worker;
+}
+function synthesize(parts){
+ return new Promise((resolve,reject)=>{
+  try{const engine=workerInstance(),id=++workerSeq;workerPending={id,resolve,reject};
+   engine.postMessage({type:"generate",id,parts,voice:$("voice").value,quality:Number($("quality").value),speed:Number($("speed").value)});
+  }catch(e){workerPending=null;reject(e)}
+ });
+}
+function toBuffers(ac,result){
+ return result.clips.map(c=>{const b=ac.createBuffer(1,c.samples.length,c.sampleRate);b.copyToChannel(c.samples,0);return b});
+}
+$("cancelVoice").onclick=()=>{stopWorker();if(sampleSource){try{sampleSource.stop()}catch{}sampleSource=null}if(sampleStop){sampleStop();sampleStop=null}};
+$("sample").onclick=async()=>{
+ if(busy||running||!$("modelTerms").checked)return;
+ busy=true;voiceBusy=true;buttons();say("Завантажую модель для прослуховування…");
+ try{const ac=await context();const result=await synthesize(["Вітаю! Ви дивитесь Next Update. Найважливіші новини України та світу — українською мовою."]);
+  const [buffer]=toBuffers(ac,result);await ac.resume();sampleSource=ac.createBufferSource();sampleSource.buffer=buffer;sampleSource.connect(ac.destination);say("Прослуховування голосу "+$("voice").value+".");
+  await new Promise(resolve=>{sampleStop=resolve;sampleSource.onended=resolve;sampleSource.start()});
+  say("Обери голос і створи озвучення сценарію.");
+ }catch(e){say(e.message)}finally{sampleStop=null;sampleSource=null;busy=false;voiceBusy=false;buttons()}
+};
+$("speak").onclick=async()=>{
+ if(busy||running||!$("modelTerms").checked)return;
+ const parts=split($("script").value);
+ if(!parts.length||parts.length>30||parts.some(s=>s.length>350)){say("Скороти сценарій або поділи довгі речення.");return}
+ resetAudio();busy=true;voiceBusy=true;buttons();state("Озвучення…");say("Перший запуск може потребувати кілька хвилин. Не закривай вкладку.");
+ try{const ac=await context(),result=await synthesize(parts);clips=toBuffers(ac,result);segments=parts;total=clips.reduce((n,x)=>n+x.duration,0);$("duration").textContent=clock(total);state("Озвучено");say("Озвучення готове · "+result.backend.toUpperCase()+". Можна переглянути та створити відео.")}
+ catch(e){resetAudio();say(e.message)}finally{busy=false;voiceBusy=false;buttons();draw(0)}
+};
 $("audio").onchange=async()=>{const f=$("audio").files[0];if(!f)return;if(f.size>30*1024*1024){say("Аудіо має бути менше 30 МБ.");return}resetAudio();busy=true;buttons();try{const ac=await context(),buf=await ac.decodeAudioData(await f.arrayBuffer());if(buf.duration>180)throw Error("Озвучка має бути до 3 хвилин.");clips=[buf];segments=[""];total=buf.duration;$("subs").checked=false;$("duration").textContent=clock(total);state("Озвучено");say("Власна озвучка завантажена; автоматичні субтитри вимкнені, бо немає часових міток.")}catch(e){resetAudio();say(e.message)}finally{busy=false;buttons();draw(0)}};
 function removeVisual(){if(visual?.tagName==="VIDEO")visual.pause();if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=null;$("media").value="";$("rights").checked=false;resetOutput();buttons();draw(0)}
 $("remove").onclick=removeVisual;$("media").onchange=async()=>{const f=$("media").files[0];if(!f)return;if(f.size>100*1024*1024){say("Медіа має бути менше 100 МБ.");return}if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=URL.createObjectURL(f);$("rights").checked=false;resetOutput();try{if(f.type.startsWith("image/")){const im=new Image();im.src=visualURL;await im.decode();visual=im}else if(f.type.startsWith("video/")){const v=document.createElement("video");v.muted=true;v.loop=true;v.playsInline=true;v.src=visualURL;await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=no});visual=v}else throw Error("Непідтримуваний файл");say("Медіа додано. Підтверди право на його використання.")}catch{removeVisual();say("Не вдалося відкрити медіа.")}buttons();draw(0)};
