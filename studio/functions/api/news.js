@@ -1,0 +1,5 @@
+const FEED="https://raw.githubusercontent.com/egor-byte231/NextUpdate/news-data/news.json";
+const safeCategory=/^(Україна|Світ|Політика|Економіка|Технології|Наука|Культура|Суспільство)$/i;
+const sensitive=/вибух|обстріл|удар|напад|атака|теракт|збро|ракет|дрон|безпілот|бойов|фронт|боєприп|військов|вбив|загину|загиб|розстріл|штурм|weapon|attack|missile|drone|shooting|bomb|military|killed/i;
+const clean=(s,n)=>String(s||"").replace(/<[^>]*>/g,"").trim().slice(0,n);
+export async function onRequestGet(){try{const r=await fetch(FEED,{cf:{cacheTtl:0},redirect:"error",signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error();const raw=await r.text();if(raw.length>2000000)throw Error();const d=JSON.parse(raw);const items=(Array.isArray(d.items)?d.items:[]).filter(i=>safeCategory.test(String(i.category||""))&&!sensitive.test([i.title,i.body,i.quote].join(" "))).slice(0,40).map(i=>({id:clean(i.id,30),title:clean(i.title,160),body:clean(i.body,1550),category:clean(i.category,40),sent:Number(i.sent)||0})).filter(i=>i.title&&i.body);return Response.json({items})}catch{return Response.json({error:"Стрічка недоступна. Можна створити власний сценарій."},{status:502})}}
