@@ -4,5 +4,5 @@ export async function onRequest({request,env,next}){
 if(!env.STUDIO_PASSWORD||env.STUDIO_PASSWORD.length<16)return new Response("Studio: налаштуйте пароль (мінімум 16 символів).",{status:503,headers});
 let input="";try{const a=request.headers.get("Authorization")||"";if(a.startsWith("Basic ")&&a.length<4096)input=atob(a.slice(6))}catch{}
 if(!await equal(input,(env.STUDIO_USERNAME||"admin")+":"+env.STUDIO_PASSWORD))return new Response("Увійдіть до редакції",{status:401,headers:{...headers,"WWW-Authenticate":'Basic realm="Next Update Studio", charset="UTF-8"'}});
-const response=new Response(await next());for(const [k,v] of Object.entries(headers))response.headers.set(k,v);return response
+const original=await next();const response=new Response(original.body,original);for(const [k,v] of Object.entries(headers))response.headers.set(k,v);return response
 }
