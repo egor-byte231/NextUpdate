@@ -432,11 +432,38 @@ export async function loadTextProcessor(onnxDir) {
 /**
  * Load ONNX model
  */
-export async function loadOnnx(onnxPath, options) {
+export async function loadOnnx(onnxPath, options, report = () => {}) {
     const response = await fetch(onnxPath, {cache: 'force-cache', credentials: 'omit'});
     if (!response.ok) throw new Error('Model download HTTP ' + response.status);
-    const session = await ort.InferenceSession.create(await response.arrayBuffer(), options);
-    return session;
+    const header = Number(response.headers.get('content-length'));
+    const expected = Number.isSafeInteger(header) && header > 0 ? header : 0;
+    let bytes;
+    if (response.body) {
+        const reader = response.body.getReader();
+        let received = 0, last = 0;
+        // Preallocate if the advertised size is known to avoid an extra large copy.
+        let target = expected ? new Uint8Array(expected) : null;
+        const chunks = [];
+        report({phase:'download',received,total:expected});
+        for (;;) {
+            const {done,value} = await reader.read();
+            if (done) break;
+            if (target && received + value.length > target.length) {
+                chunks.push(target.subarray(0,received)); target = null;
+            }
+            if (target) target.set(value,received); else chunks.push(value);
+            received += value.length;
+            if (Date.now() - last >= 250) {report({phase:'download',received,total:expected>=received?expected:0});last=Date.now();}
+        }
+        report({phase:'download',received,total:received});
+        if (target) bytes = target.subarray(0,received);
+        else {bytes = new Uint8Array(received);let offset=0;for (const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length}}
+    } else {
+        report({phase:'download',received:0,total:expected});
+        bytes = new Uint8Array(await response.arrayBuffer());
+    }
+    report({phase:'prepare',received:bytes.length,total:bytes.length});
+    return await ort.InferenceSession.create(bytes, options);
 }
 
 /**
@@ -465,7 +492,7 @@ export async function loadTextToSpeech(onnxDir, sessionOptions = {}, progressCal
         if (progressCallback) {
             progressCallback(modelPaths[i].name, i + 1, modelPaths.length);
         }
-        const session = await loadOnnx(modelPaths[i].path, sessionOptions);
+        const session = await loadOnnx(modelPaths[i].path, sessionOptions, detail => progressCallback?.(modelPaths[i].name, i + 1, modelPaths.length, detail));
         sessions.push(session);
     }
     
