@@ -67,9 +67,9 @@ async function searchScene(s,used,mode,progress=()=>{}){
  if(s.reviewOnly||!s.query){s.note="Графіка · тема потребує перевірки";return}
  for(const q of [...new Set(s.queries||[s.query])].slice(0,3)){
   progress(q);try{
-   const r=await fetch("/api/media?mode="+encodeURIComponent(mode)+"&q="+encodeURIComponent(q),{signal:AbortSignal.timeout(24000)}),d=await r.json();if(!r.ok)throw Error("Пошук недоступний");
+   const r=await fetch("/api/media?mode="+encodeURIComponent(mode)+"&q="+encodeURIComponent(q),{signal:AbortSignal.timeout(36000)}),d=await r.json();if(!r.ok)throw Error("Пошук недоступний");
    const eligible=(d.items||[]).filter(x=>!used.has(x.page)&&(mode==="mixed"||x.kind===mode));
-   if(mode==="mixed"){const preferVideo=!mediaScenes.some(x=>x.asset&&x.choices[x.selected]?.kind==="video");eligible.sort((a,b)=>preferVideo?(b.kind==="video")-(a.kind==="video"):(b.kind==="image")-(a.kind==="image"))}
+   if(mode==="mixed"){const picked=mediaScenes.filter(x=>x.asset).map(x=>x.choices[x.selected]?.kind);const preferVideo=picked.filter(k=>k==="video").length<=picked.filter(k=>k==="image").length;eligible.sort((a,b)=>preferVideo?(b.kind==="video")-(a.kind==="video"):(b.kind==="image")-(a.kind==="image"))}
    if(eligible.length){s.query=q;s.choices=eligible;await pickScene(s);if(s.asset){s.note="";return}}
    else s.note=d.message||"Не знайдено дозволених матеріалів";
   }catch{s.note="Пошук недоступний · використано графіку"}
@@ -103,3 +103,6 @@ function drawAutoBackdrop(t,w,h){const info=sceneAt(t);if(!info)return null;cons
 }
 function stopAutoPlayback(){for(const s of mediaScenes)if(s.asset?.tagName==="VIDEO")s.asset.pause();lastScene=-1}
 mediaControls();
+
+async function loadMediaProviders(){const el=$("mediaProviders");if(!el)return;try{const r=await fetch("/api/media?providers=1",{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.providers))throw Error();const active=d.providers.filter(x=>x.enabled).map(x=>x.name),off=d.providers.filter(x=>!x.enabled).map(x=>x.name);el.textContent="Джерела підключено: "+active.join(", ")+(off.length?". Потрібен ключ: "+off.join(", "):"")+". Наявність кадрів перевіряється під час пошуку."}catch{el.textContent="Не вдалося перевірити налаштування джерел."}}
+loadMediaProviders();
