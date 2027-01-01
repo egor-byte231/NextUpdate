@@ -1,4 +1,4 @@
-<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#141619"><title>Next Update Studio</title><link rel="stylesheet" href="/styles.css"><script defer src="/video-finalize.js"></script><script defer src="/audio-mux.js"></script><script defer src="/studio.js"></script><script defer src="/media-visual-check.js"></script><script defer src="/media-editor.js?v=motion1"></script><script defer src="/history.js"></script><script defer src="/remote-render.js?v=motion1"></script><script defer src="/ad-scroll.js?v=1"></script><script defer src="/ad-voice.js?v=1"></script><script defer src="/ad-studio.js?v=8"></script></head><body>
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#141619"><title>Next Update Studio</title><link rel="stylesheet" href="/styles.css"><script defer src="/video-finalize.js"></script><script defer src="/audio-mux.js"></script><script defer src="/studio.js"></script><script defer src="/media-visual-check.js"></script><script defer src="/media-editor.js?v=motion1"></script><script defer src="/history.js"></script><script defer src="/remote-render.js?v=motion1"></script><script defer src="/ad-scroll.js?v=1"></script><script defer src="/ad-voice.js?v=1"></script><script defer src="/ad-studio.js?v=9"></script></head><body>
 <header><a class="brand" href="/"><span class="logo">↗</span> Next Update <span class="studio">STUDIO</span></a><a class="site" href="https://nextupdate-b0q.pages.dev/" target="_blank" rel="noopener">Новинний сайт ↗</a></header>
 <main><nav class="studio-tabs" aria-label="Розділи студії"><button id="editorTab" aria-selected="true">Монтаж</button><button id="adTab" aria-selected="false">Реклама</button><button id="historyTab" aria-selected="false">Історія</button></nav><div id="editorView"><div class="top"><div><p class="eyebrow">ВІДЕОРЕДАКЦІЯ</p><h1>Створити відео</h1></div><div class="pill" id="state">Чернетка</div></div>
 <section id="taskbar" class="taskbar" hidden aria-label="Прогрес завдання"><div class="taskhead"><strong id="taskstage">Підготовка</strong><span id="taskpercent">…</span></div><progress id="taskprogress" max="100" aria-label="Прогрес поточного етапу"></progress><p id="taskdetail" role="status" aria-live="polite"></p><div class="taskfoot"><span id="taskelapsed"></span><button id="cancelMedia" class="small" hidden>Зупинити монтаж</button></div></section><div class="work"><aside class="panel library"><div class="heading"><h2>Стрічка новин</h2><button id="refresh" class="small" title="Оновити">↻</button></div><input id="search" placeholder="Пошук новини" aria-label="Пошук новини"><p id="feedstatus" class="muted" role="status">Завантаження…</p><div id="feed"></div><button id="manual" class="outline full">＋ Власний сценарій</button></aside>
@@ -13,19 +13,20 @@
 <label class="ad-drop"><span>Додати запис екрана або скриншот</span><input id="adMedia" type="file" accept="image/*,video/*"></label>
 <div class="ad-file-row"><p class="helper" id="adMediaStatus">Без файлу доступний демонстраційний макет.</p><button id="adRemoveMedia" class="small" type="button" disabled>Прибрати</button></div>
 <label class="check"><input id="adSmooth" type="checkbox" checked> Плавне гортання без зупинок</label>
+<label class="check"><input id="adCleanTelegram" type="checkbox" checked> Прибирати застиглі ефекти й текст під нижньою панеллю Telegram (для плавного гортання)</label>
 <p id="adSmoothStatus" class="helper" role="status">Запиши стрічку в одному напрямку, навіть із паузами, або додай довгий скриншот. Студія відновить рух із власних кадрів.</p>
 <progress id="adSmoothProgress" max="100" value="0" hidden aria-label="Аналіз гортання"></progress>
 <p class="helper">Під час створення відео запис передається на VPS. Аналіз гортання відбувається на сервері. Краще не перемикати чат у записі.</p>
 <hr>
 <h2>Текст ролика</h2>
-<label for="adHook">Початковий заголовок</label><input id="adHook" maxlength="85" value="Світ змінюється щохвилини">
-<label for="adFeature">Головна перевага</label><input id="adFeature" maxlength="85" value="Будь у курсі найважливішого">
-<label for="adCTA">Заклик до дії</label><input id="adCTA" maxlength="60" value="Підписуйся в Telegram">
-<label for="adLink">Назва користувача або посилання (необов’язково)</label><input id="adLink" maxlength="70" placeholder="@назва_каналу" autocomplete="off">
+<label for="adHook">Початковий заголовок</label><input id="adHook" maxlength="85" value="Дізнавайся головне першим">
+<label for="adFeature">Головна перевага</label><input id="adFeature" maxlength="85" value="Новини України та світу в одному місці">
+<label for="adCTA">Заклик до дії</label><input id="adCTA" maxlength="60" value="Приєднуйся до Next Update">
+<label for="adLink">Назва користувача або посилання (необов’язково)</label><input id="adLink" maxlength="70" value="@nextupdatechannel" placeholder="@назва_каналу" autocomplete="off">
 <hr>
 <h2>Стиль і звук</h2>
-<div class="ad-fields"><div><label for="adDuration">Тривалість</label><select id="adDuration"><option value="10">10 секунд</option><option value="15" selected>15 секунд</option><option value="20">20 секунд</option><option value="30">30 секунд</option></select></div><div><label for="adQuality">Якість</label><select id="adQuality"><option value="720" selected>HD · 720p</option><option value="1080">Full HD · 1080p</option></select></div></div>
-<label for="adFPS">Частота кадрів</label><select id="adFPS"><option value="30">30 FPS</option><option value="60">60 FPS</option></select>
+<div class="ad-fields"><div><label for="adDuration">Тривалість</label><select id="adDuration"><option value="10">10 секунд</option><option value="15">15 секунд</option><option value="20" selected>20 секунд</option><option value="30">30 секунд</option></select></div><div><label for="adQuality">Якість</label><select id="adQuality"><option value="720">HD · 720p</option><option value="1080" selected>Full HD · 1080p</option></select></div></div>
+<label for="adFPS">Частота кадрів</label><select id="adFPS"><option value="30">30 FPS</option><option value="60" selected>60 FPS</option></select>
 <label for="adStyle">Анімація</label><select id="adStyle"><option value="cinematic">Кінематографічна · темне тло</option><option value="color">Яскрава · градієнт каналу</option><option value="minimal">Мінімалістична · чорне тло</option></select>
 <hr><h2>Озвучення реклами</h2>
 <label for="adNarration">Текст диктора</label><textarea id="adNarration" maxlength="300" rows="3" placeholder="Напиши текст, який прочитає диктор"></textarea>
@@ -44,7 +45,7 @@
 <section class="panel ad-preview">
 <div class="heading"><h2>Попередній перегляд</h2><span class="helper">9:16 · макет</span></div>
 <div class="ad-stage"><canvas id="adCanvas" width="540" height="960" aria-label="Попередній перегляд реклами"></canvas></div>
-<div class="ad-scrub"><span id="adClock">0:00</span><input id="adSeek" type="range" min="0" max="15" value="0" step=".05" aria-label="Час ролика"><span id="adTotal">0:15</span></div>
+<div class="ad-scrub"><span id="adClock">0:00</span><input id="adSeek" type="range" min="0" max="20" value="0" step=".05" aria-label="Час ролика"><span id="adTotal">0:20</span></div>
 <div class="actions"><button id="adPlay" class="outline" type="button">▶ Переглянути</button><button id="adStop" class="outline" type="button">■ Стоп</button></div>
 <div class="ad-export">
 <label class="check" id="adConfirmAtExport" hidden><input id="adRightsExport" type="checkbox"> Маю право використовувати завантажені матеріали</label>

@@ -5,14 +5,14 @@
  try{adJob=JSON.parse(localStorage.getItem(adJobKey)||"null")}catch{}
  const el=id=>document.getElementById(id), canvas=el("adCanvas"), ctx=canvas.getContext("2d",{alpha:false});
  const channels={
-  update:{name:"Next Update",accent:"#ff7857",hook:"Світ змінюється щохвилини",feature:"Будь у курсі найважливішого",notice:"Головні новини України та світу"},
+  update:{name:"Next Update",accent:"#ff7857",hook:"Дізнавайся головне першим",feature:"Новини України та світу в одному місці",cta:"Приєднуйся до Next Update",link:"@nextupdatechannel",narration:"Щодня у світі відбуваються сотні подій. Але що справді важливо?\n\nНекст Апдейт — головні новини України та світу. Оперативно, зрозуміло, без зайвої інформації.\n\nБудь у курсі подій. Підписуйся на Некст Апдейт у Телеграмі.",notice:"Головні новини України та світу"},
   defense:{name:"Next Defense",accent:"#ff454d",hook:"Новини оборони та безпеки",feature:"Розумій, що відбувається",notice:"Оборона та міжнародна безпека"},
   sport:{name:"Next Sport",accent:"#7bfc20",hook:"Спорт. Емоції. Перемоги.",feature:"Не пропускай головне",notice:"Результати та спортивні новини"},
   economy:{name:"Next Economy",accent:"#f5c644",hook:"Економіка просто та зрозуміло",feature:"Стеж за змінами у світі грошей",notice:"Економіка, фінанси та бізнес"},
   tech:{name:"Next Tech",accent:"#168bff",hook:"Майбутнє вже тут",feature:"Відкривай світ технологій",notice:"Наука, IT та інновації"},
   alert:{name:"Next Alert",accent:"#ffe100",hook:"Офіційні сповіщення про небезпеку",feature:"Стеж за офіційними попередженнями",notice:"Повітряні тривоги та сповіщення"}
  };
- const ids=["adHook","adFeature","adCTA","adLink","adDuration","adQuality","adFPS","adStyle","adMedia","adAudio","adRights","adRemoveMedia","adRemoveAudio","adNarration","adUseText","adVoice","adVoiceToken","adVoiceConsent","adSmooth","adSeek","adPlay","adStop"];
+ const ids=["adHook","adFeature","adCTA","adLink","adDuration","adQuality","adFPS","adStyle","adMedia","adAudio","adRights","adRemoveMedia","adRemoveAudio","adNarration","adUseText","adVoice","adVoiceToken","adVoiceConsent","adSmooth","adCleanTelegram","adSeek","adPlay","adStop"];
  const logos={};let channel="update",media=null,mediaURL=null,mediaFile=null,mediaToken=0,audioFile=null,audioURL=null,audioToken=0,outputURL=null,mediaLoading=false,mediaError=false,scrollResult=null,scrollBusy=false,scrollAbort=null;
  let narration=null,narrationURL=null,voiceBusy=false,voiceAbort=null;const voicePreview=el("adVoicePreview");
  let playing=false,exporting=false,cancelExport=null,frameId=0,t=0,lastDraw=0;const audioPreview=new Audio();audioPreview.loop=true;audioPreview.preload="metadata";
@@ -168,7 +168,7 @@
  function clearNarration(){voicePreview.pause();voicePreview.removeAttribute("src");voicePreview.load();voicePreview.hidden=true;if(narrationURL)URL.revokeObjectURL(narrationURL);narrationURL=null;narration=null;el("adVoiceStatus").textContent="Озвучення ще не створено.";resetResult();updateControls()}
  function voiceLength(){if(narration)el("adVoiceStatus").textContent=narration.label+" · "+narration.duration.toFixed(1)+" с"+(narration.duration>duration()+.05?" · Обери довший ролик або скороти текст.":" · готово")}
  function voiceOptions(){const v=el("adVoice").value,eleven=v==="george"||v==="maks",local=v.startsWith("M");el("adVoiceTokenBox").hidden=!eleven&&v!=="mykyta";el("adVoiceTokenLabel").textContent=eleven?"Код повнолітнього власника":"Код підключення Termux";el("adVoiceConsentBox").hidden=!eleven&&!local;el("adVoiceLicense").hidden=!local;el("adVoiceConsentLabel").textContent=eleven?"Я повнолітній власник з дозволеним обліковим записом і правом комерційного використання голосу.":"Приймаю умови ліцензії локальної моделі.";el("adVoiceConsent").checked=false;el("adVoiceToken").value="";updateControls()}
- function fillVoiceText(){el("adNarration").value=[el("adHook").value,el("adFeature").value,el("adCTA").value].filter(Boolean).join(". ").slice(0,300);clearNarration()}
+ function fillVoiceText(){const cfg=channels[channel],isPreset=el("adHook").value===cfg.hook&&el("adFeature").value===cfg.feature&&el("adCTA").value===(cfg.cta||"Підписуйся в Telegram");el("adNarration").value=isPreset&&cfg.narration?cfg.narration:[el("adHook").value,el("adFeature").value,el("adCTA").value].filter(Boolean).join(". ").slice(0,300);clearNarration()}
  async function generateVoice(){
   if(voiceBusy||exporting)return;const text=el("adNarration").value.trim();if(!text)return;
   stopPreview();clearNarration();const controller=new AbortController();voiceAbort=controller;voiceBusy=true;window.studioAdBusy=true;updateControls();el("adVoiceStatus").textContent="Підготовка голосу…";
@@ -181,7 +181,7 @@
  }
  function clearAudio(){audioToken++;audioPreview.pause();audioPreview.removeAttribute("src");audioPreview.load();if(audioURL)URL.revokeObjectURL(audioURL);audioURL=null;audioFile=null;el("adAudio").value="";el("adAudioStatus").textContent="Без звуку";resetResult();updateControls()}
  function setAudio(file){clearAudio();if(!file)return;stopPreview();const token=++audioToken;audioFile=file;audioURL=URL.createObjectURL(file);audioPreview.src=audioURL;el("adAudioStatus").textContent=file.name;el("adRights").checked=false;audioPreview.onerror=()=>{if(token===audioToken&&audioFile){el("adAudioStatus").textContent="Не вдалося відкрити аудіо.";status("Спробуй MP3, WAV або M4A.",true)}};updateControls()}
- function choose(key){if(exporting||voiceBusy)return;stopPreview(true);channel=key;const cfg=channels[key];el("adHook").value=cfg.hook;el("adFeature").value=cfg.feature;el("adLink").value="";if(!voiceBusy)fillVoiceText();for(const b of el("adChannels").children)b.setAttribute("aria-pressed",String(b.dataset.channel===key));resetResult();render(0)}
+ function choose(key){if(exporting||voiceBusy)return;stopPreview(true);channel=key;const cfg=channels[key];el("adHook").value=cfg.hook;el("adFeature").value=cfg.feature;el("adCTA").value=cfg.cta||"Підписуйся в Telegram";el("adLink").value=cfg.link||"";if(key==="update"){el("adVoice").value="ostap";voiceOptions()}if(!voiceBusy)fillVoiceText();for(const b of el("adChannels").children)b.setAttribute("aria-pressed",String(b.dataset.channel===key));resetResult();render(0)}
  for(const [key,cfg] of Object.entries(channels)){
   const img=new Image();img.src="/ad-assets/"+key+".webp";logos[key]=img;img.onload=()=>{if(channel===key&&!playing&&!exporting)render(t)};
   const b=document.createElement("button");b.type="button";b.className="ad-channel";b.style.setProperty("--channel",cfg.accent);b.dataset.channel=key;b.setAttribute("aria-pressed",String(channel===key));const pic=document.createElement("img");pic.src=img.src;pic.alt="";b.append(pic,document.createTextNode(cfg.name));b.onclick=()=>choose(key);el("adChannels").append(b)
@@ -195,6 +195,7 @@
  el("adRightsExport").onchange=()=>{el("adRights").checked=el("adRightsExport").checked;updateControls()};
  el("adFitDuration").onclick=()=>{if(!narration)return;const fit=[10,15,20,30].find(v=>v+.05>=narration.duration);if(!fit)return;el("adDuration").value=String(fit);el("adDuration").dispatchEvent(new Event("input",{bubbles:true}))};
  el("adVoice").onchange=()=>{clearNarration();voiceOptions()};el("adNarration").oninput=clearNarration;el("adUseText").onclick=fillVoiceText;el("adGenerateVoice").onclick=()=>void generateVoice();el("adVoiceRemove").onclick=clearNarration;el("adVoiceCancel").onclick=()=>voiceAbort?.abort();
+ el("adCleanTelegram").onchange=()=>{resetResult();updateControls()};
  el("adSmooth").onchange=()=>{stopPreview(true);resetResult();if(el("adSmooth").checked){if(scrollResult){smoothMessage("Плавне гортання готове.");render(0);updateControls()}else void prepareScroll()}else{cancelScroll();smoothMessage("Звичайний запис без виправлення руху.");seekScreen(0);render(0);updateControls()}};
  for(const id of ["adCTA","adHook","adLink","adFeature","adDuration","adQuality","adFPS","adStyle"]){el(id).oninput=()=>{if(exporting)return;stopPreview();resetResult();el("adSeek").max=duration();el("adTotal").textContent=formatTime(duration());voiceLength();updateControls();setTime(t);seekScreen(t);render(t)}}
  // The complete soundtrack is mixed offline at a fixed duration. Silence
@@ -221,7 +222,7 @@
  async function checkAdVps(){
   try{
    const r=await renderRequest("health");
-   adVpsReady=!!r.ready&&!!r.ads&&!!r.adServerScroll&&!!r.adPerspective;
+   adVpsReady=!!r.ready&&!!r.ads&&!!r.adServerScroll&&!!r.adPerspective&&!!r.adCleanTelegram;
    adVpsMessage=adVpsReady?(r.active?"VPS підключено · є активне завдання":"VPS підключено · 3D-перспектива · MP4 · 30/60 FPS"):"VPS підключено, але потрібно оновити серверний рендерер.";
   }catch(e){adVpsReady=false;adVpsMessage="VPS недоступний · "+(e.message||"перевір підключення")}
   el("adVpsStatus").textContent=adVpsMessage;updateExportGate();return adVpsReady
@@ -282,7 +283,7 @@
    if(withAudio)files.push({slot:"audio",blob:audioWav([await mixAdSound(length)])});
    for(const f of files)if(!f.blob.size||f.blob.size>100*1024*1024)throw Error("Один файл перевищує ліміт 100 МБ.");
    if(canceled)throw Error("Скасовано");
-   const manifest={quality,fps,format:"vertical",style:"ad",duration:length,scenes:[{kind},{kind:"image"}],audio:withAudio,ad:{channel,theme:el("adStyle").value,hook:el("adHook").value,feature:el("adFeature").value,cta:el("adCTA").value,link:el("adLink").value,notice:channels[channel].notice,scroll,reverse}};
+   const manifest={quality,fps,format:"vertical",style:"ad",duration:length,scenes:[{kind},{kind:"image"}],audio:withAudio,ad:{channel,theme:el("adStyle").value,hook:el("adHook").value,feature:el("adFeature").value,cta:el("adCTA").value,link:el("adLink").value,notice:channels[channel].notice,scroll,reverse,cleanTelegram:el("adCleanTelegram").checked}};
    const {id}=await renderRequest("create",{method:"POST",body:JSON.stringify(manifest),headers:{"Content-Type":"application/json"}});
    j={id,channel,duration:length,quality,fps,status:"uploading"};persistAdJob(j);
    for(let i=0;i<files.length;i++){

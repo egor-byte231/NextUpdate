@@ -58,6 +58,7 @@ def verify_ad_manifest(m):
     if not isinstance(scenes,list) or len(scenes)!=2 or scenes[0].get("kind") not in ("image","video") or scenes[1].get("kind")!="image": raise ValueError("Invalid ad media")
     ad["scroll"]=ad.get("scroll") is True
     ad["reverse"]=ad.get("reverse") is True
+    ad["cleanTelegram"]=ad.get("cleanTelegram") is not False
     for key,limit in (("hook",85),("feature",85),("cta",60),("link",70),("notice",120)):
         ad[key]=clean(ad.get(key),limit)
     m["title"]=AD_NAMES[ad["channel"]];m["audio"]=m.get("audio") is True
@@ -212,6 +213,74 @@ def ad_refine(a,b,w,h,top,bottom,d,spread):
         return total/max(n,1)
     return min(range(d-spread,d+spread+1),key=cost)
 
+def ad_clean_telegram(body,w,h,top,bottom,first,threshold=48):
+    """Remove small bright frozen particles only in the chat wallpaper margins.
+    The actual posts, photos, share arrows and composer controls are retained."""
+    stride=w*3;bh=len(body)//stride;out=bytearray(body);mask=bytearray(w*bh)
+    # Telegram text/media bubbles occupy the center-left. Never edit that area.
+    left=round(w*.04);right=round(w*.84)
+    columns=(*range(left),*range(right,w))
+    for y in range(bh):
+        base=y*stride;line=y*w
+        for x in columns:
+            i=base+x*3;r,g,b=out[i:i+3]
+            if min(r,g,b)>=threshold and max(r,g,b)-min(r,g,b)<=47:
+                mask[line+x]=1
+    removed=0
+    for y in range(bh):
+        for x in columns:
+            start=y*w+x
+            if mask[start]!=1:continue
+            mask[start]=2;queue=[start];a=0;minx=maxx=x;miny=maxy=y;peak=0
+            while a<len(queue):
+                q=queue[a];a+=1;yy,xx=divmod(q,w);i=q*3
+                minx=min(minx,xx);maxx=max(maxx,xx);miny=min(miny,yy);maxy=max(maxy,yy);peak=max(peak,min(out[i:i+3]))
+                for ny in range(max(0,yy-1),min(bh,yy+2)):
+                    for nx in range(max(0,xx-1),min(w,xx+2)):
+                        n=ny*w+nx
+                        if mask[n]==1:mask[n]=2;queue.append(n)
+            # Ignore larger artwork, icons and edges of media cards.
+            if len(queue)>105 or maxx-minx>11 or maxy-miny>11 or peak<72:continue
+            # Estimate the local dark wallpaper from the component's perimeter.
+            samples=[]
+            for yy in range(max(0,miny-2),min(bh,maxy+3)):
+                for xx in range(max(0,minx-2),min(w,maxx+3)):
+                    if not (xx<left or xx>=right):continue
+                    n=yy*w+xx
+                    if mask[n]:continue
+                    rgb=out[n*3:n*3+3]
+                    if max(rgb)<80:samples.append(rgb)
+            if len(samples)<3:continue
+            color=bytes(sorted(c[k] for c in samples)[len(samples)//2] for k in range(3))
+            if max(color)>48:continue
+            # Remove the anti-aliased particle fringe as well as its bright core.
+            affected=set(queue)
+            for q in queue:
+                yy,xx=divmod(q,w)
+                for ny in range(max(0,yy-1),min(bh,yy+2)):
+                    for nx in range(max(0,xx-1),min(w,xx+2)):
+                        if nx<left or nx>=right:
+                            n=ny*w+nx
+                            if not mask[n] and min(out[n*3:n*3+3])>max(color)+8:affected.add(n)
+            for n in affected:out[n*3:n*3+3]=color
+            removed+=1
+    # Keep the actual composer from the upload, but erase text showing through
+    # the translucent system navigation area. Keep the original gesture bar.
+    footer=bytearray(first[(h-bottom)*stride:]);start=max(0,round(h*.969)-(h-bottom))
+    bg=bytes((15,23,34))
+    for y in range(start,bottom):
+        row=y*stride
+        original=footer[row:row+stride]
+        center=range(round(w*.25),round(w*.75))
+        white=sum(1 for x in center if min(original[x*3:x*3+3])>=125)
+        gesture=white>round(w*.23) and (h-bottom+y)>=round(h*.977)
+        footer[row:row+stride]=bg*w
+        if gesture:
+            for x in center:
+                i=x*3
+                if min(original[i:i+3])>=100:footer[row+i:row+i+3]=original[i:i+3]
+    return bytes(out),bytes(footer),removed
+
 def build_ad_scroll(j):
     p=job_path(j)
     # Whitelist the same local-only media formats as the video renderer.
@@ -221,7 +290,8 @@ def build_ad_scroll(j):
     seconds=min(24,float(probe["format"].get("duration",24)))
     if not math.isfinite(seconds) or seconds<=.4:raise ValueError("Запис екрана надто короткий")
     w=420;h=round(w*ratio/2)*2;gw=96;gh=round(gw*ratio/2)*2
-    top=round(h*.115);bottom=round(h*.09);body=h-top-bottom;stride=w*3;rgbsize=stride*h;gray_size=gw*gh
+    clean_telegram=j["manifest"]["ad"].get("cleanTelegram",True)
+    top=round(h*.115);bottom=round(h*(.083 if clean_telegram else .09));body=h-top-bottom;stride=w*3;rgbsize=stride*h;gray_size=gw*gh
     safe_top=top+round(h*.045);safe_bottom=h-bottom-round(h*.075)
     ff(j,[*video_input(0,0),"-filter_complex",f"[0:v]trim=duration={seconds:.4f},fps=5,scale={w}:{h},split=2[a][b];[a]format=rgb24[rgb];[b]scale={gw}:{gh},format=gray[gray]","-map","[rgb]","-an","-c:v","rawvideo","-threads","1","-f","rawvideo","scroll-rgb.raw","-map","[gray]","-an","-c:v","rawvideo","-threads","1","-f","rawvideo","scroll-gray.raw"],"Декодування запису екрана на VPS",seconds,3,23)
     count=min((p/"scroll-rgb.raw").stat().st_size//rgbsize,(p/"scroll-gray.raw").stat().st_size//gray_size,121)
@@ -259,11 +329,16 @@ def build_ad_scroll(j):
         finish_segment()
     if not best or best[0]<body*.12 or best[1]<2:raise ValueError("Не вдалося знайти достатньо послідовного руху. Вимкни плавне гортання або додай довгий скриншот.")
     travel,moves,direction,first,bodybytes=best
-    data=first[:top*stride]+bodybytes+first[(h-bottom)*stride:]
+    footer=first[(h-bottom)*stride:];removed=0
+    if clean_telegram:
+        update(j,stage="Прибирання застиглих ефектів Telegram",percent=37)
+        bodybytes,footer,removed=ad_clean_telegram(bodybytes,w,h,top,bottom,first)
+        bodybytes,footer,extra=ad_clean_telegram(bodybytes,w,h,top,bottom,first,72);removed+=extra
+    data=first[:top*stride]+bodybytes+footer
     fullh=h+travel
     png_write(p/"ad-scroll.png",w,fullh,[data[i*stride:(i+1)*stride] for i in range(fullh)])
     for name in ("scroll-gray.raw","scroll-rgb.raw"):(p/name).unlink(missing_ok=True)
-    update(j,stage="Гортання відновлено",percent=38,scrollFrames=moves,scrollTravel=travel)
+    update(j,stage="Гортання відновлено",percent=38,scrollFrames=moves,scrollTravel=travel,cleanedParticles=removed)
     return {"width":w,"height":fullh,"viewport":h,"top":top,"bottom":bottom,"reverse":direction<0}
 
 def render_ad(j):
@@ -486,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_action(self):
         if not self.auth(): return self.reply(403,{"error":"Unauthorized"})
         p=urlparse(self.path);q=parse_qs(p.query);action=p.path.strip("/");jid=q.get("id",[""])[0]
-        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"ads":True,"adServerScroll":True,"adPerspective":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
+        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"ads":True,"adServerScroll":True,"adPerspective":True,"adCleanTelegram":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
         if action=="create" and self.command=="POST":
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=65536: return self.reply(413,{"error":"Invalid manifest length"})
