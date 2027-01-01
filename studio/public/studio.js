@@ -78,8 +78,22 @@ async function synthesizeMova(parts){
  const ac=await context(),out=[],controller=new AbortController();movaController=controller;
  try{
   for(let i=0;i<parts.length;i++){
-   const detail="Микита · фрагмент "+(i+1)+" з "+parts.length+(i===0?" (перший запуск може завантажувати модель)":"");
-   say(detail);task("Озвучення",i===0?null:100*i/parts.length,detail);
+   const start=Date.now(),fragment="Микита · фрагмент "+(i+1)+" з "+parts.length;
+   let waiting=true,phase="Підключення до моделі",polling=false;
+   const updateProgress=()=>{if(!waiting||controller.signal.aborted)return;task("Озвучення",null,fragment+" · "+phase+" · "+clock((Date.now()-start)/1000)+" · готово "+i+"/"+parts.length)};
+   const checkPhase=async()=>{
+    if(!waiting||polling||controller.signal.aborted)return;
+    polling=true;const c=new AbortController(),t=setTimeout(()=>c.abort(),3000);
+    try{
+     const r=await fetch(movaURL+"/health",{headers:movaHeaders(),signal:c.signal,credentials:"omit",mode:"cors",cache:"no-store"});
+     if(!r.ok)throw Error("health");
+     const d=await r.json();if(!waiting)return;
+     phase=({loading:"Завантаження й підготовка моделі",generating:"Синтез голосу",ready:"Очікування аудіо",idle:"Підготовка запиту"})[d.state]||"Очікування";
+    }catch{if(waiting)phase="Очікування відповіді Termux"}finally{clearTimeout(t);polling=false;updateProgress()}
+   };
+   say(fragment);updateProgress();
+   const progressTimer=setInterval(updateProgress,1000),phaseTimer=setInterval(checkPhase,3000);
+   setTimeout(checkPhase,400);
    const timeout=setTimeout(()=>controller.abort(),15*60*1000);
    try{
     const r=await fetch(movaURL+"/speak",{method:"POST",headers:{...movaHeaders(),"Content-Type":"application/json"},body:JSON.stringify({text:parts[i]}),credentials:"omit",mode:"cors",signal:controller.signal});
@@ -88,7 +102,7 @@ async function synthesizeMova(parts){
     if(controller.signal.aborted)throw Error("Озвучення скасовано.");
     const samples=new Float32Array(b.length+(i<parts.length-1?Math.round(b.sampleRate*.12):0));samples.set(b.getChannelData(0));out.push({samples,sampleRate:b.sampleRate});
     task("Озвучення",100*(i+1)/parts.length,"Готово "+(i+1)+" з "+parts.length+" фрагментів");
-   }finally{clearTimeout(timeout)}
+   }finally{waiting=false;clearInterval(progressTimer);clearInterval(phaseTimer);clearTimeout(timeout)}
   }
   return {clips:out,backend:"Mova-TTS · Микита"};
  }catch(e){if(controller.signal.aborted)throw Error("Очікування припинено. Termux може ще завершувати поточний фрагмент.");if(e instanceof TypeError){movaReady=false;$("movaStatus").textContent="Підключення втрачено. Перевір Termux.";throw Error("Локальний міст недоступний. Перевір Termux і дозвіл Chrome.")}throw e}
