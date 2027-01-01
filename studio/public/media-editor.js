@@ -301,10 +301,16 @@ $("autoMedia").onclick=async()=>{
 };
 $("mediaMode").onchange=()=>{if(mediaScenes.length)clearMediaScenes()};
 $("clearScenes").onclick=clearMediaScenes;$("mediaReview").onchange=buttons;
-function sceneAt(t){if(!mediaScenes.length)return null;let index=0,prev=0;
- if(clips.length===mediaScenes[0].parts&&clips.length>1){let acc=0;for(let j=0;j<clips.length;j++){const next=acc+clips[j].duration;if(t<next||j===clips.length-1){index=j;prev=acc;break}acc=next}}
- else if(!clips.length){const parts=estimateParts();let acc=0;for(let j=0;j<parts.length;j++){const next=acc+parts[j].duration;if(t<next||j===parts.length-1){index=j;break}acc=next}}else{index=Math.floor(Math.min(.99999,t/timelineDuration())*mediaScenes[0].parts)}
- const ix=Math.max(0,mediaScenes.findIndex(s=>index>=s.from&&index<s.to));const s=mediaScenes[ix];let start=0,end=0;if(clips.length===s.parts&&clips.length>1){start=clips.slice(0,s.from).reduce((a,c)=>a+c.duration,0);end=start+clips.slice(s.from,s.to).reduce((a,c)=>a+c.duration,0)}else if(!clips.length){const parts=estimateParts();start=parts.slice(0,s.from).reduce((a,c)=>a+c.duration,0);end=start+parts.slice(s.from,s.to).reduce((a,c)=>a+c.duration,0)}else{start=total*s.from/s.parts;end=total*s.to/s.parts}return {scene:s,ix,local:Math.max(0,t-start),duration:Math.max(1,end-start)}
+function sceneAt(t){
+ if(!mediaScenes.length)return null;
+ const count=mediaScenes[0].parts,estimate=estimateParts(),known=clips.length===count&&clips.length>1&&segments.length===count;
+ const weights=known?clips.map(c=>c.duration):estimate.length===count?estimate.map(p=>p.duration):Array(count).fill(1);
+ const sum=weights.reduce((a,b)=>a+b,0),scale=sum>0?timelineDuration()/sum:1;
+ let index=0,acc=0;
+ for(let j=0;j<count;j++){const next=acc+weights[j]*scale;if(t<next||j===count-1){index=j;break}acc=next}
+ const ix=Math.max(0,mediaScenes.findIndex(s=>index>=s.from&&index<s.to)),s=mediaScenes[ix];
+ const start=weights.slice(0,s.from).reduce((a,b)=>a+b,0)*scale,end=start+weights.slice(s.from,s.to).reduce((a,b)=>a+b,0)*scale;
+ return {scene:s,ix,local:Math.max(0,t-start),duration:Math.max(.1,end-start)}
 }
 function readyVisual(a){return Boolean(a&&(a.tagName==="VIDEO"?a.readyState>=2&&!a.seeking&&a.videoWidth:a.naturalWidth||a.width))}
 function prepareShot(s,ix){const v=s?.asset;if(v?.tagName!=="VIDEO")return;const offset=s.reused&&Number.isFinite(v.duration)&&v.duration>0?Math.min(Math.max(0,v.duration-1),ix*1.7%v.duration):0;if(Math.abs(v.currentTime-offset)>.12)try{v.currentTime=offset}catch{}}
