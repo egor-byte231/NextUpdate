@@ -1,6 +1,6 @@
 "use strict";
 // Local-only project history. Media blobs and output files are stored, not just temporary blob URLs.
-let historyId=null,historyDB=null,historyQueue=Promise.resolve(),historyOutputs=Object.create(null),historyLinks=[],historyRestoring=false,historyAudio=null;
+let historyRenderVersion=0,historyId=null,historyDB=null,historyQueue=Promise.resolve(),historyOutputs=Object.create(null),historyLinks=[],historyViewLinks=[],historyRestoring=false,historyAudio=null;
 const historyNames={audio:"Аудіо (WAV)",silent:"Відео без аудіо",voiced:"Відео з аудіо",credits:"Джерела та авторство"};
 const historyUid=()=>globalThis.crypto?.randomUUID?.()||Date.now()+"-"+Math.random().toString(36).slice(2);
 function historyMessage(text){$("exportNotice").textContent=text;$("historyStatus").textContent=text}
@@ -27,8 +27,21 @@ function audioWav(buffers){
  return new Blob([out],{type:"audio/wav"});
 }
 function historyFilename(title,kind,blob){const base=(title||"next-update").replace(/[^\p{L}\p{N}._ -]/gu,"").trim().slice(0,75)||"next-update";const suffix={audio:"аудіо",silent:"без-озвучки",voiced:"з-озвучкою",credits:"джерела"}[kind];const ext=kind==="audio"?"wav":kind==="credits"?"txt":blob.type.includes("mp4")?"mp4":"webm";return base+"-"+suffix+"."+ext}
-function historyDownload(blob,name){const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
-function historyRerenderLinks(){for(const url of historyLinks)URL.revokeObjectURL(url);historyLinks=[];const target=$("currentDownloads");target.replaceChildren();for(const kind of ["audio","silent","voiced"]){const f=historyOutputs[kind];if(!f)continue;const a=document.createElement("a"),url=URL.createObjectURL(f.blob);historyLinks.push(url);a.href=url;a.download=f.name;a.textContent="↓ "+historyNames[kind]+" · "+(f.blob.size/1048576).toFixed(1)+" МБ";target.append(a)}}
+// Real browser download anchors, not a simulated in-app transfer.
+const downloadLeases=new Set();
+function markDownload(url){downloadLeases.add(url);setTimeout(()=>downloadLeases.delete(url),30*60*1000)}
+function releaseDownloadURL(url){if(!url)return;if(downloadLeases.has(url))setTimeout(()=>URL.revokeObjectURL(url),30*60*1000);else URL.revokeObjectURL(url)}
+function nativeDownloadLink(file,text,cls="",links=null){
+ const a=document.createElement("a"),url=URL.createObjectURL(file.blob);a.href=url;a.download=file.name;a.textContent=text;a.className=cls;
+ if(links)links.push(url);else setTimeout(()=>URL.revokeObjectURL(url),30*60*1000);
+ a.onclick=()=>{markDownload(url);const message="Запит на завантаження передано Chrome. Перевір розділ «Завантаження» браузера.";$("downloadStatus").textContent=message;if(!$("historyView").hidden)$("historyStatus").textContent=message};
+ return a
+}
+function historyDownload(blob,name){
+ if(!blob?.size)throw Error("Файл порожній. Створи його заново.");
+ const a=nativeDownloadLink({blob,name},"Завантажити");a.style.display="none";document.body.append(a);a.click();a.remove();
+}
+function historyRerenderLinks(){for(const url of historyLinks)releaseDownloadURL(url);historyLinks=[];const target=$("currentDownloads");target.replaceChildren();for(const kind of ["audio","silent","voiced"]){const f=historyOutputs[kind];if(!f?.blob?.size)continue;target.append(nativeDownloadLink(f,"↓ "+historyNames[kind]+" · "+(f.blob.size/1048576).toFixed(1)+" МБ · готовий файл","",historyLinks))}}
 function historyNewProject(){if(historyRestoring)return;historyId=null;historyOutputs=Object.create(null);historyAudio=null;historyRerenderLinks()}
 function historyInvalidateOutput(){if(historyRestoring)return;if(historyOutputs.silent||historyOutputs.voiced){historyId=null;delete historyOutputs.silent;delete historyOutputs.voiced;historyRerenderLinks()}}
 function historyResetAudio(){if(historyRestoring)return;historyAudio=null;delete historyOutputs.audio;historyRerenderLinks()}
@@ -69,32 +82,41 @@ async function historyRestore(id){
 }
 function historyButton(text,action,cls=""){const b=document.createElement("button");b.type="button";b.textContent=text;b.className=cls;b.onclick=action;return b}
 async function historyRender(){
- const list=$("historyList");list.replaceChildren();$("historyStatus").textContent="Завантажую історію…";
- try{const rows=(await historyAll()).sort((a,b)=>b.updatedAt-a.updatedAt);$("historyStatus").textContent=rows.length+" монтажів";if(!rows.length){const p=document.createElement("p");p.className="history-empty";p.textContent="Ще немає збережених монтажів.";list.append(p)}
+ const version=++historyRenderVersion,list=$("historyList");for(const url of historyViewLinks)releaseDownloadURL(url);historyViewLinks=[];list.replaceChildren();$("historyStatus").textContent="Завантажую історію…";
+ try{const rows=(await historyAll()).sort((a,b)=>b.updatedAt-a.updatedAt);if(version!==historyRenderVersion)return;$("historyStatus").textContent=rows.length+" монтажів";if(!rows.length){const p=document.createElement("p");p.className="history-empty";p.textContent="Ще немає збережених монтажів.";list.append(p)}
  for(const p of rows){const card=document.createElement("article");card.className="history-item";const h=document.createElement("h3");h.textContent=p.title;const info=document.createElement("p");info.className="history-info";info.textContent=new Date(p.updatedAt).toLocaleString("uk-UA")+" · "+clock(p.duration||0)+" · "+(p.format==="wide"?"16:9":"9:16")+" · "+(p.sceneCount||0)+" кадрів";const actions=document.createElement("div");actions.className="history-actions";
- for(const kind of ["voiced","silent","audio","credits"]){if(p.available?.[kind]){const f=p.available[kind];actions.append(historyButton("↓ "+historyNames[kind]+(kind==="voiced"||kind==="silent"?" · "+(f.quality||""):""),async()=>{try{const f=await historyGet("files",p.id+":"+kind);if(!f)throw Error("Файл відсутній");historyDownload(f.blob,f.name)}catch(e){historyMessage(e.message)}}))}else if(kind!=="credits")actions.append(historyButton("Відкрити для створення · "+historyNames[kind],()=>historyRestore(p.id)))}
+ for(const kind of ["voiced","silent","audio","credits"]){
+  const label="↓ "+historyNames[kind]+(kind==="voiced"||kind==="silent"?" · "+(p.available?.[kind]?.quality||""):"");
+  if(p.available?.[kind]){const f=await historyGet("files",p.id+":"+kind).catch(()=>null);if(version!==historyRenderVersion)return;
+   if(f?.blob?.size)actions.append(nativeDownloadLink(f,label,"history-download",historyViewLinks));
+   else if(kind!=="credits")actions.append(historyButton("Створити заново · "+historyNames[kind],()=>historyRestore(p.id)));
+  }else if(kind!=="credits")actions.append(historyButton("Відкрити для створення · "+historyNames[kind],()=>historyRestore(p.id)))
+ }
  actions.append(historyButton("Відкрити монтаж",()=>historyRestore(p.id)),historyButton("Видалити",async()=>{if(!confirm("Видалити цей монтаж і його файли з історії?"))return;try{const db=await historyOpen(),tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").delete(p.id);const files=tx.objectStore("files");for(const kind of Object.keys(historyNames))files.delete(p.id+":"+kind);await done;if(historyId===p.id)historyNewProject();await historyRender()}catch(e){historyMessage(e.message)}},"delete-history"));card.append(h,info,actions);list.append(card)}
  }catch(e){$("historyStatus").textContent="Історія недоступна: "+e.message}
 }
-function showStudioTab(showHistory){$("editorView").hidden=showHistory;$("historyView").hidden=!showHistory;$("editorTab").setAttribute("aria-selected",String(!showHistory));$("historyTab").setAttribute("aria-selected",String(showHistory));if(showHistory)void historyRender()}
+function showStudioTab(showHistory){$("editorView").hidden=showHistory;$("historyView").hidden=!showHistory;$("editorTab").setAttribute("aria-selected",String(!showHistory));$("historyTab").setAttribute("aria-selected",String(showHistory));if(showHistory)void historyRender();else{historyRenderVersion++;for(const url of historyViewLinks)releaseDownloadURL(url);historyViewLinks=[];$("historyList").replaceChildren()}}
 function updateHistoryControls(){
  const locked=busy||running||mediaWorking(),hasContent=Boolean(clips.length||$("script").value.trim()||visual||hasAutoMedia());
  for(const key of ["exportAudio","renderAudio"])$(key).disabled=locked||!clips.length;
  for(const key of ["exportSilent","renderSilent"])$(key).disabled=locked||!hasContent;
- $("exportVoiced").disabled=locked||!clips.length;$("render").disabled=locked||!clips.length;$("exportRequirements").textContent=locked?"Зачекай завершення поточної операції.":!hasContent?"Додай сценарій або медіа.":!clips.length?"Озвучки ще немає. Відео без аудіо можна створити зараз.":"Усі три формати доступні. Перед експортом потрібно підтвердити факти та права на матеріали.";$("exportQuality").disabled=locked;$("historyTab").disabled=locked;$("editorTab").disabled=locked;
+ $("exportVoiced").disabled=locked||!clips.length;$("render").disabled=locked||!clips.length;$("exportRequirements").textContent=locked?(exportSession?"Створення відеофайлу · завантаження Chrome почнеться після готовності.":"Зачекай завершення поточної операції."):!hasContent?"Додай сценарій або медіа.":!clips.length?"Озвучки ще немає. Відео без аудіо можна створити зараз.":"Усі три формати доступні. Перед експортом потрібно підтвердити факти та права на матеріали.";$("exportQuality").disabled=locked;$("historyTab").disabled=locked;$("editorTab").disabled=locked;
 }
 async function requestExport(kind){
  if(busy||running||mediaWorking())return;
  if(kind==="audio"){if(!clips.length)return;try{const f=currentAudioFile();historyDownload(f.blob,f.name);void historySaveCurrent("audio",f)}catch(e){historyMessage(e.message)}return}
- const existing=historyOutputs[kind];if(existing&&existing.quality===$("exportQuality").value+"p"){historyDownload(existing.blob,existing.name);return}
+ const existing=historyOutputs[kind];if(existing?.blob?.size&&existing.quality===$("exportQuality").value+"p"){historyDownload(existing.blob,existing.name);return}
  const checks=[];
  if(!$("verified").checked)checks.push("• Факти сценарію перевірено.");
  if(visual&&!$("rights").checked)checks.push("• Є право використовувати завантажене медіа.");
  if(hasAutoMedia()&&!$("mediaReview").checked)checks.push("• Автоматично підібрані кадри перевірено, їхні ліцензії та авторство враховано.");
  if(checks.length){if(!confirm("Підтверди перед експортом:\n"+checks.join("\n"))){historyMessage("Експорт скасовано. Перевір матеріали й повтори.");return}$("verified").checked=true;if(visual)$("rights").checked=true;if(hasAutoMedia())$("mediaReview").checked=true;buttons()}
+ void historySaveCurrent();
  await run(true,kind==="voiced");
 }
 $("editorTab").onclick=()=>showStudioTab(false);$("historyTab").onclick=()=>showStudioTab(true);$("historyRefresh").onclick=historyRender;
 for(const id of ["exportAudio","renderAudio"])$(id).onclick=()=>requestExport("audio");for(const id of ["exportSilent","renderSilent"])$(id).onclick=()=>requestExport("silent");for(const id of ["exportVoiced","render"])$(id).onclick=()=>requestExport("voiced");
 $("exportQuality").onchange=()=>{historyInvalidateOutput();buttons()};
 updateHistoryControls();
+
+for(const id of ["download","mediaCredits"]){const a=$(id);a.addEventListener("click",()=>{if(a.href.startsWith("blob:"))markDownload(a.href);$("downloadStatus").textContent="Запит на завантаження передано Chrome. Перевір розділ «Завантаження» браузера."})}
