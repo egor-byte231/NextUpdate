@@ -225,7 +225,7 @@ async function downloadAsset(item,progress=()=>{}){
 function countReject(s,reason){s.rejectionCounts||={};s.rejectionCounts[reason]=(s.rejectionCounts[reason]||0)+1}
 function rejectSummary(s){return Object.entries(s.rejectionCounts||{}).map(([reason,n])=>reason+": "+n).join(" · ")}
 async function pickScene(s,progress=()=>{},used=new Set(),attempted=new Set()){
- let tries=0;const estimate=estimateParts();const planned=estimate.slice(s.from,s.to).reduce((a,p)=>a+(Number(p.duration)||0),0)||4;
+ let tries=0;const planned=sceneDuration(s)||4;
  for(let ix=0;ix<s.choices.length&&!cancelled()&&tries<10;ix++){
   const item=s.choices[ix];if(blockedMedia(item,used)||attempted.has(candidateKey(item))||s.visualRejected?.includes(candidateKey(item)))continue;
   attempted.add(candidateKey(item));tries++;
@@ -237,7 +237,7 @@ async function pickScene(s,progress=()=>{},used=new Set(),attempted=new Set()){
     const el=a.element,w=el.videoWidth||el.naturalWidth,h=el.videoHeight||el.naturalHeight,hash=await mediaFingerprint(a.blob);
     let reason=cancelled()?"скасовано":blockedMedia(item,used,hash)?"однаковий вміст":Math.min(w,h)<320?"низька роздільність "+w+"×"+h:item.kind==="video"&&el.duration<1?"занадто коротке відео":"";
     let visual=null;
-    if(!reason){try{visual=await MediaVisualCheck.check(el,planned,progress,cancelled);reason=visual.reason||""}catch(e){reason=e.message||"Не вдалося перевірити вміст"}}
+    if(!reason){try{visual=await MediaVisualCheck.check(el,planned+.2,progress,cancelled);reason=visual.reason||""}catch(e){reason=e.message||"Не вдалося перевірити вміст"}}
     if(reason){if(visual?.reason){s.visualRejected=[...new Set([...(s.visualRejected||[]),candidateKey(item)])]}el.pause?.();URL.revokeObjectURL(a.url);countReject(s,reason);progress("Кадр пропущено",reason+" · "+item.title);if(cancelled()||reason==="однаковий вміст"||visual?.reason)break;continue}
     releaseScene(s);s.asset=el;s.assetBlob=a.blob;s.objectURL=a.url;s.assetHash=hash;s.startOffset=visual?.start||0;s.endOffset=visual?.end??null;s.selected=ix;s.choices[ix]={...item,url:variant.url,width:w,height:h};rememberScene(s);return true
    }catch(e){if(!cancelled()){const reason=e?.message||"Файл недоступний";countReject(s,reason);progress("Перевірка файлу",reason+" · "+item.source+" · "+(k+1)+"/"+Math.min(3,variants.length))}}
@@ -351,10 +351,17 @@ $("autoMedia").onclick=async()=>{
 };
 $("mediaMode").onchange=()=>{if(mediaScenes.length)clearMediaScenes()};
 $("clearScenes").onclick=clearMediaScenes;$("mediaReview").onchange=buttons;
+function sceneWeights(count){
+ const estimate=estimateParts(),known=clips.length===count&&clips.length>1&&segments.length===count;
+ return known?clips.map(c=>c.duration):estimate.length===count?estimate.map(p=>p.duration):Array(count).fill(1);
+}
+function sceneDuration(s){
+ const weights=sceneWeights(s.parts),sum=weights.reduce((a,b)=>a+b,0)||1;
+ return weights.slice(s.from,s.to).reduce((a,b)=>a+b,0)*timelineDuration()/sum;
+}
 function sceneAt(t){
  if(!mediaScenes.length)return null;
- const count=mediaScenes[0].parts,estimate=estimateParts(),known=clips.length===count&&clips.length>1&&segments.length===count;
- const weights=known?clips.map(c=>c.duration):estimate.length===count?estimate.map(p=>p.duration):Array(count).fill(1);
+ const count=mediaScenes[0].parts,weights=sceneWeights(count);
  const sum=weights.reduce((a,b)=>a+b,0),scale=sum>0?timelineDuration()/sum:1;
  let index=0,acc=0;
  for(let j=0;j<count;j++){const next=acc+weights[j]*scale;if(t<next||j===count-1){index=j;break}acc=next}
@@ -363,7 +370,16 @@ function sceneAt(t){
  return {scene:s,ix,local:Math.max(0,t-start),duration:Math.max(.1,end-start)}
 }
 function readyVisual(a){return Boolean(a&&(a.tagName==="VIDEO"?a.readyState>=2&&!a.seeking&&a.videoWidth:a.naturalWidth||a.width))}
-function prepareShot(s,ix){const v=s?.asset;if(v?.tagName!=="VIDEO")return;v.loop=s.endOffset==null;const offset=Number.isFinite(s.startOffset)?s.startOffset:s.reused&&Number.isFinite(v.duration)&&v.duration>0?Math.min(Math.max(0,v.duration-1),ix*1.7%v.duration):0;if(Math.abs(v.currentTime-offset)>.12)try{v.currentTime=offset}catch{}}
+function shotWindow(s,duration){
+ const v=s.asset,max=Number.isFinite(v.duration)&&v.duration>0?v.duration:Infinity;
+ const start=Math.max(0,Math.min(Number(s.startOffset)||0,Math.max(0,max-.08)));
+ const end=Math.min(max,s.endOffset==null?max:Math.max(start+.02,Number(s.endOffset)||max));
+ const span=end-start;
+ // Slow a slightly short shot, otherwise replay only its verified forward interval.
+ const speed=Number.isFinite(span)&&duration>0?Math.max(.8,Math.min(1,span/duration)):1;
+ return {start,end,speed};
+}
+function prepareShot(s,ix){const v=s?.asset;if(v?.tagName!=="VIDEO")return;const shot=shotWindow(s,sceneDuration(s));v.loop=s.endOffset==null&&shot.start===0;v.playbackRate=shot.speed;if(Math.abs(v.currentTime-shot.start)>.04)try{v.currentTime=shot.start}catch{}}
 function drawAutoBackdrop(t,w,h,full=false){
  const info=sceneAt(t);if(!info)return null;const {scene:s,ix,local,duration}=info,area=full?h:(h>w?h*.51:h*.7),asset=s.asset;
  if(lastScene!==ix){
@@ -372,8 +388,14 @@ function drawAutoBackdrop(t,w,h,full=false){
   old?.pause?.();lastScene=ix;playRetryAt=-Infinity;
   if(running&&preparedScene!==ix)prepareShot(s,ix);
  }
- if(running&&asset?.tagName==="VIDEO"&&s.endOffset!=null&&asset.currentTime>=s.endOffset-.09){asset.pause()}
- if(running&&asset?.tagName==="VIDEO"&&asset.paused&&(s.endOffset==null||asset.currentTime<s.endOffset-.09)&&performance.now()-playRetryAt>800){playRetryAt=performance.now();asset.play().catch(()=>{})}
+ if(running&&asset?.tagName==="VIDEO"){
+  const shot=shotWindow(s,duration);
+  if(asset.playbackRate!==shot.speed)asset.playbackRate=shot.speed;
+  if(!asset.seeking&&!asset.loop&&(asset.ended||asset.currentTime>=shot.end-.035)&&duration-local>.04){
+   try{asset.currentTime=shot.start}catch{}
+  }
+  if(asset.paused&&!asset.seeking&&performance.now()-playRetryAt>200){playRetryAt=performance.now();asset.play().catch(()=>{})}
+ }
  if(running&&duration-local<.85&&ix+1<mediaScenes.length&&preparedScene!==ix+1){preparedScene=ix+1;prepareShot(mediaScenes[ix+1],ix+1)}
  if(asset){
   const ready=readyVisual(asset);

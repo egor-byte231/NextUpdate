@@ -14,16 +14,15 @@ function showRemoteDownload(j){
  const a=$("remoteDownload");a.href=serverRenderURL("download",j.id);a.download=(j.title||"next-update")+".mp4";a.hidden=false;
 }
 async function checkRemote(){
- try{const r=await renderRequest("health");remoteConfigured=!!r.ready;remoteStatus(r.active?"VPS підключено · є активне завдання":"VPS підключено · 30/60 FPS");return true}
+ try{const r=await renderRequest("health");remoteConfigured=!!r.ready;remoteStatus(r.active?"VPS підключено · є активне завдання":r.motionFix?"VPS підключено · 30/60 FPS · без примусової паузи кадру":"VPS підключено · потрібне оновлення рендерера для коротких кадрів");return true}
  catch(e){remoteConfigured=e.status!==503;remoteStatus(remoteConfigured?e.message:"VPS ще не підключено · локальний експорт 30 FPS");return false}
 }
 function buildRemoteManifest(kind){
  const duration=timelineDuration(), parts=clips.length?clips.map((c,i)=>({text:segments[i]||"",duration:c.duration})):estimateParts();
  const sceneList=visual?[{asset:visual,assetBlob:visualBlob,text:$("title").value,duration}]:mediaScenes.length?mediaScenes:[{text:$("title").value||$("script").value,duration}];
- const count=mediaScenes[0]?.parts||parts.length,weights=clips.length===count&&clips.length>1&&segments.length===count?clips.map(c=>c.duration):estimateParts().length===count?estimateParts().map(p=>p.duration):Array(count).fill(1);
- const sum=weights.reduce((a,b)=>a+b,0)||1, files=[];let elapsed=0;
+ const files=[];let elapsed=0;
  const scenes=sceneList.map((s,i)=>{
-  const d=i===sceneList.length-1?duration-elapsed:s.duration||weights.slice(s.from,s.to).reduce((a,b)=>a+b,0)*duration/sum;
+  const d=i===sceneList.length-1?duration-elapsed:sceneDuration(s);
   elapsed+=d;const kind=s.asset?(s.asset.tagName==="VIDEO"?"video":"image"):"none";
   if(kind!=="none"){if(!s.assetBlob)throw Error("Відсутній файл кадру "+(i+1));files.push({slot:String(i),blob:s.assetBlob})}
   return {kind,duration:d,start:s.startOffset||0,end:s.endOffset??null,text:s.text||""};

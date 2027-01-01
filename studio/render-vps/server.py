@@ -104,12 +104,38 @@ def ff(j, args, phase, seconds=0, base=0, weight=0):
         for line in p.stdout:
             if j.get("cancel"): p.terminate();break
             if line.startswith("out_time_us=") and seconds:
-                try: progress=min(1,max(0,int(line.split("=")[1])/1e6/seconds));update(j,stage=phase,percent=round(base+weight*progress,1))
+                try: progress=min(1,max(0,int(line.split("=")[1])/1e6/seconds));update(j,stage=phase,percent=max(j.get("percent",0),round(base+weight*progress,1)))
                 except ValueError: pass
         if p.wait(timeout=30)!=0 or j.get("cancel"): raise RuntimeError("FFmpeg не завершив обробку")
     finally:
         if p.poll() is None: p.kill();p.wait()
+        p.stdout.close()
         with LOCK: j.pop("process",None)
+
+def video_input(i,start):
+    return ["-protocol_whitelist","file,pipe","-format_whitelist","mov,matroska,webm,ogg","-ss",f"{start:.6f}","-i",f"asset{i}"]
+
+def frame_count(p,name):
+    # Only probe files created locally by our encoder, not arbitrary uploaded media.
+    try:
+        return int(subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=nb_frames","-of","default=nw=1:nk=1",name],cwd=p,timeout=20).strip())
+    except (ValueError,subprocess.CalledProcessError):
+        return 0
+
+def moving_clip(j,i,s,seconds,w,area,fps,base):
+    """Prepare a bounded, forward-only interval when the source ends before the scene."""
+    p=job_path(j); name=f"motion{i}.mp4"
+    available=min(seconds,s["end"]-s["start"]) if s.get("end") is not None else seconds
+    filters=[f"trim=duration={available:.6f}","setpts=PTS-STARTPTS",
+             f"scale={w}:{area}:force_original_aspect_ratio=increase",f"crop={w}:{area}",
+             "setsar=1",f"fps={fps}","format=yuv420p"]
+    ff(j,[*video_input(i,s["start"]),"-map","0:v:0","-an","-vf",",".join(filters),
+          "-frames:v",str(max(1,math.ceil(available*fps))),"-c:v","libx264","-preset","ultrafast",
+          "-crf","17","-threads",str(THREADS),name],f"Підготовка короткого відео {i+1}",available,base,0)
+    n=frame_count(p,name)
+    if n<2: raise RuntimeError(f"Кадр {i+1}: вибраний відеофрагмент надто короткий. Обери інший.")
+    speed=max(.8,min(1,n/fps/seconds))
+    return ["-stream_loop","-1","-i",name],[f"setpts=(PTS-STARTPTS)/{speed:.9f}"],name
 
 def render(j):
     try:
@@ -125,15 +151,34 @@ def render(j):
                 codec="mjpeg" if magic.startswith(b"\xff\xd8") else "png" if magic.startswith(b"\x89PNG") else "webp" if magic.startswith(b"RIFF") and magic[8:12]==b"WEBP" else ""
                 if not codec: raise ValueError("Непідтримуване фото")
                 inputs=["-protocol_whitelist","file,pipe","-f","image2","-c:v",codec,"-loop","1","-framerate",str(fps),"-i",f"asset{i}"]
-            else: inputs=["-protocol_whitelist","file,pipe","-format_whitelist","mov,matroska,webm,ogg","-ss",f'{s["start"]:.3f}',"-i",f"asset{i}"]
-            filters=[]
-            if s["kind"]=="video" and s.get("end") is not None: filters.append(f'trim=duration={min(seconds,s["end"]-s["start"]):.5f}')
+            else: inputs=video_input(i,s["start"])
             area=round(h*(.51 if h>w else .70)/2)*2 if m.get("style")=="classic" and s["kind"]!="none" else h
-            filters += [f"scale={w}:{area}:force_original_aspect_ratio=increase",f"crop={w}:{area}",f"pad={w}:{h}:0:0:color=0x141619","setsar=1",f"fps={fps}","tpad=stop_mode=clone:stop_duration="+str(seconds),"format=yuv420p"]
-            if i>0: filters.append("fade=t=in:st=0:d="+str(min(.22,seconds/3)))
-            if i<len(m["scenes"])-1: filters.append(f"fade=t=out:st={max(0,seconds-.22):.5f}:d={min(.22,seconds/3):.5f}")
-            filters.append(f"ass=scene{i}.ass")
-            ff(j,[*inputs,"-map","0:v:0","-an","-vf",",".join(filters),"-frames:v",str(frames),"-c:v","libx264","-preset","veryfast","-crf","20","-threads",str(THREADS),"-pix_fmt","yuv420p",f"part{i}.mp4"],f"Рендеринг кадру {i+1}/{len(m['scenes'])}",seconds,5+85*baseframes/target,85*frames/target)
+            base=5+85*baseframes/target;weight=85*frames/target;phase=f"Рендеринг кадру {i+1}/{len(m['scenes'])}"
+            scale=[f"scale={w}:{area}:force_original_aspect_ratio=increase",f"crop={w}:{area}","setsar=1"]
+            tail=[f"pad={w}:{h}:0:0:color=0x141619",f"fps={fps}","format=yuv420p"]
+            if i>0: tail.append("fade=t=in:st=0:d="+str(min(.22,seconds/3)))
+            if i<len(m["scenes"])-1: tail.append(f"fade=t=out:st={max(0,seconds-.22):.5f}:d={min(.22,seconds/3):.5f}")
+            tail.append(f"ass=scene{i}.ass")
+            output=f"part{i}.mp4"
+            def encode(source,filters):
+                ff(j,[*source,"-map","0:v:0","-an","-vf",",".join(filters+tail),"-frames:v",str(frames),
+                      "-c:v","libx264","-preset","veryfast","-crf","20","-threads",str(THREADS),"-pix_fmt","yuv420p",output],phase,seconds,base,weight)
+            clip=None
+            short=s["kind"]=="video" and s.get("end") is not None and s["end"]-s["start"]<seconds
+            if not short:
+                filters=[]
+                if s["kind"]=="video":
+                    if s.get("end") is not None: filters.append(f'trim=duration={min(seconds,s["end"]-s["start"]):.6f}')
+                    filters.append("setpts=PTS-STARTPTS")
+                encode(inputs,filters+scale)
+                short=s["kind"]=="video" and frame_count(p,output)<frames
+            if short:
+                # The browser may have selected an interval shorter than narration.
+                # Never extend a video by cloning its final frame. Reuse the verified moving interval.
+                inputs,filters,clip=moving_clip(j,i,s,seconds,w,area,fps,base)
+                encode(inputs,filters)
+            if frame_count(p,output)!=frames: raise RuntimeError(f"Кадр {i+1}: некоректна кількість кадрів")
+            if clip: (p/clip).unlink(missing_ok=True)
             offset+=s["duration"];baseframes+=frames
         (p/"concat.txt").write_text("".join(f"file 'part{i}.mp4'\n" for i in range(len(m["scenes"]))))
         update(j,stage="Об’єднання фрагментів",percent=92)
@@ -163,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_action(self):
         if not self.auth(): return self.reply(403,{"error":"Unauthorized"})
         p=urlparse(self.path);q=parse_qs(p.query);action=p.path.strip("/");jid=q.get("id",[""])[0]
-        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
+        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
         if action=="create" and self.command=="POST":
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=65536: return self.reply(413,{"error":"Invalid manifest length"})
