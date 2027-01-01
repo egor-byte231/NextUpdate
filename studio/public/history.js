@@ -95,7 +95,7 @@ async function historyRender(){
  actions.append(historyButton("Відкрити монтаж",()=>historyRestore(p.id)),historyButton("Видалити",async()=>{if(!confirm("Видалити цей монтаж і його файли з історії?"))return;try{const db=await historyOpen(),tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").delete(p.id);const files=tx.objectStore("files");for(const kind of Object.keys(historyNames))files.delete(p.id+":"+kind);await done;if(historyId===p.id)historyNewProject();void refreshMontageAudio();await historyRender()}catch(e){historyMessage(e.message)}},"delete-history"));card.append(h,info,actions);list.append(card)}
  }catch(e){$("historyStatus").textContent="Історія недоступна: "+e.message}
 }
-function showStudioTab(showHistory){$("editorView").hidden=showHistory;$("historyView").hidden=!showHistory;$("editorTab").setAttribute("aria-selected",String(!showHistory));$("historyTab").setAttribute("aria-selected",String(showHistory));if(showHistory)void historyRender();else{historyRenderVersion++;for(const url of historyViewLinks)releaseDownloadURL(url);historyViewLinks=[];$("historyList").replaceChildren()}}
+function showStudioTab(showHistory){if(window.studioAdBusy)return;if(typeof window.stopAdPreview==="function")window.stopAdPreview();if($("adView"))$("adView").hidden=true;if($("adTab"))$("adTab").setAttribute("aria-selected","false");$("editorView").hidden=showHistory;$("historyView").hidden=!showHistory;$("editorTab").setAttribute("aria-selected",String(!showHistory));$("historyTab").setAttribute("aria-selected",String(showHistory));if(showHistory)void historyRender();else{historyRenderVersion++;for(const url of historyViewLinks)releaseDownloadURL(url);historyViewLinks=[];$("historyList").replaceChildren()}}
 // Audio can be imported independently of the original project and its visual montage.
 let montageAudioListVersion=0,montageAudioCount=0,montageAudioLoading=false;
 async function refreshMontageAudio(){
@@ -148,7 +148,7 @@ function updateHistoryControls(){
  const hasContent=Boolean(clips.length||$("script").value.trim()||visual||hasAutoMedia());
  for(const key of ["exportAudio","renderAudio"])$(key).disabled=locked||!clips.length;
  for(const key of ["exportSilent","renderSilent"])$(key).disabled=locked||!hasContent;
- $("exportVoiced").disabled=locked||!clips.length;$("render").disabled=locked||!clips.length;$("exportRequirements").textContent=locked?(exportSession?"Створення відеофайлу · завантаження Chrome почнеться після готовності.":"Зачекай завершення поточної операції."):!hasContent?"Додай сценарій або медіа.":!clips.length?"Озвучки ще немає. Відео без аудіо можна створити зараз.":"Усі три формати доступні. Перед експортом потрібно підтвердити факти та права на матеріали.";$("exportQuality").disabled=locked;if($("exportFPS"))$("exportFPS").disabled=locked;$("historyTab").disabled=locked;$("editorTab").disabled=locked;
+ $("exportVoiced").disabled=locked||!clips.length;$("render").disabled=locked||!clips.length;$("exportRequirements").textContent=locked?(exportSession?"Створення відеофайлу · завантаження Chrome почнеться після готовності.":"Зачекай завершення поточної операції."):!hasContent?"Додай сценарій або медіа.":!clips.length?"Озвучки ще немає. Відео без аудіо можна створити зараз.":"Усі три формати доступні. Перед експортом потрібно підтвердити факти та права на матеріали.";$("exportQuality").disabled=locked;if($("exportFPS"))$("exportFPS").disabled=locked;$("historyTab").disabled=locked||!!window.studioAdBusy;$("editorTab").disabled=locked||!!window.studioAdBusy;if($("adTab"))$("adTab").disabled=locked||!!window.studioAdBusy;
 }
 async function requestExport(kind){
  if(busy||running||mediaWorking())return;
@@ -183,3 +183,4 @@ updateHistoryControls();
 if($("montageAudioHistory")){$("montageAudioHistory").onchange=()=>{const id=$("montageAudioHistory").value;if(id)void useMontageHistoryAudio(id)};$("montageAudioRefresh").onclick=()=>refreshMontageAudio();void refreshMontageAudio()}
 
 for(const id of ["download","mediaCredits"]){const a=$(id);a.addEventListener("click",()=>{if(a.href.startsWith("blob:"))markDownload(a.href);$("downloadStatus").textContent="Запит на завантаження передано Chrome. Перевір розділ «Завантаження» браузера."})}
+
