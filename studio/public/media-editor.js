@@ -1,5 +1,5 @@
 "use strict";
-let mediaScenes=[],mediaBusy=false,mediaVersion=0,sceneCreditURL=null,lastScene=-1,mediaAbort=null,mediaSearchCache=new Map();
+let mediaScenes=[],mediaBusy=false,mediaVersion=0,sceneCreditURL=null,lastScene=-1,mediaAbort=null,mediaSearchCache=new Map(),transitionFrame=null,transitionStart=null,preparedScene=-1,playRetryAt=-Infinity;
 function mediaSignal(ms){const timeout=AbortSignal.timeout(ms);return mediaAbort?AbortSignal.any([timeout,mediaAbort.signal]):timeout}
 function cancelled(){return mediaAbort?.signal.aborted===true}
 const risky=/вибух|обстріл|бомб|терор|теракт|збро|ракет|дрон|бойов|фронт|боєприп|вбив|загину|загиб|розстріл|штурм|напад|атака|weapon|attack|missile|drone|shooting|bomb|military|killed|terror/i;
@@ -98,9 +98,15 @@ function keywords(text){
  const words=(text.match(/[\p{L}][\p{L}'’\-]{4,}/gu)||[]).filter(w=>!stopWords.has(w.toLowerCase())).slice(0,3);
  return {queries:words.length>=2?[words.join(" ")]:[],anchors:words.slice(0,2).map(w=>[w.toLowerCase().slice(0,Math.max(4,w.length-2))])};
 }
+function qualityRank(item){
+ const w=Number(item.width)||0,h=Number(item.height)||0,vertical=$("format").value!=="wide",edge=w&&h?Math.min(vertical?w:h,(vertical?h:w)*9/16):0;
+ const source=String(item.source||"");const editorial=/Wikimedia|Library of Congress|Internet Archive|Wikidata|Europeana/i.test(source);
+ const duration=Number(item.duration)||0;
+ return (edge?Math.min(34,edge/22):12)+(duration?Math.min(12,duration*1.5):5)+(editorial?22:0)+(Number(item.score)||0)*.20;
+}
 function relevant(item,s){
  const title=norm(item.title),evidence=norm([item.title,item.searchText].filter(Boolean).join(" "));
- if(offTopicVisual.test(evidence)||genericStock.test(title))return false;
+ if(offTopicVisual.test(evidence)||genericStock.test(title)||/\b(mockup|meme|parody|cartoon|animated logo|text overlay|stock template|road sign|license plate|flag animation|computer generated)\b/i.test(title))return false;
  if(s.country==="Russia"&&/zelensk|zelenski|зеленськ|зеленск/i.test(title)&&!/putin|путін|путин/i.test(title))return false;
  if(!s.anchors?.length||!s.anchors.every(group=>group.some(term=>evidence.includes(norm(term)))))return false;
  // A person's name in long tags alone is not evidence that the video depicts the person.
@@ -149,7 +155,7 @@ function releaseScene(s){if(s.asset?.tagName==="VIDEO")s.asset.pause();if(s.obje
 function hasAutoMedia(){return mediaScenes.some(s=>s.asset)}
 function autoMediaApproved(){return !hasAutoMedia()||$("mediaReview").checked}
 function invalidateAutoMedia(){if(mediaBusy)return;clearMediaScenes()}
-function clearMediaScenes(){mediaVersion++;for(const s of mediaScenes)releaseScene(s);mediaScenes=[];lastScene=-1;$("mediaReview").checked=false;$("autoScenes").hidden=true;$("autoOptions").hidden=true;if(sceneCreditURL){if(typeof releaseDownloadURL==="function")releaseDownloadURL(sceneCreditURL);else URL.revokeObjectURL(sceneCreditURL)}sceneCreditURL=null;$("mediaCredits").hidden=true;resetOutput();buttons();draw(0)}
+function clearMediaScenes(){mediaVersion++;for(const s of mediaScenes)releaseScene(s);mediaScenes=[];lastScene=-1;transitionFrame=null;transitionStart=null;preparedScene=-1;$("mediaReview").checked=false;$("autoScenes").hidden=true;$("autoOptions").hidden=true;if(sceneCreditURL){if(typeof releaseDownloadURL==="function")releaseDownloadURL(sceneCreditURL);else URL.revokeObjectURL(sceneCreditURL)}sceneCreditURL=null;$("mediaCredits").hidden=true;resetOutput();buttons();draw(0)}
 function mediaControls(){if(!$("autoMedia"))return;$("cancelMedia").hidden=!mediaBusy;$("autoMedia").disabled=busy||running||mediaBusy||!$("script").value.trim();for(const id of ["clearScenes","mediaReview","mediaMode"])$(id).disabled=busy||running||mediaBusy;for(const b of $("autoScenes").querySelectorAll("button,input"))b.disabled=busy||running||mediaBusy||b.dataset.unavailable==="true"}
 function sceneCardList(){
  const list=$("autoScenes");list.replaceChildren();list.hidden=!mediaScenes.length;$("autoOptions").hidden=!mediaScenes.length;
@@ -185,7 +191,7 @@ async function downloadAsset(item,progress=()=>{}){
 }
 async function pickScene(s,start=0,progress=()=>{}){
  releaseScene(s);s.selected=-1;
- for(let j=0;j<Math.min(4,s.choices.length)&&!cancelled();j++){const ix=(start+j)%s.choices.length;const item=s.choices[ix];try{const a=await downloadAsset(item,(stage,detail)=>progress(stage,"Варіант "+(j+1)+" · "+detail));if(cancelled()){URL.revokeObjectURL(a.url);break}s.asset=a.element;s.assetBlob=a.blob;s.objectURL=a.url;s.selected=ix;return}catch{if(!cancelled())progress("Перевірка альтернативи","Файл недоступний · "+(j+1)+" спроба")}}
+ for(let j=0;j<Math.min(4,s.choices.length)&&!cancelled();j++){const ix=(start+j)%s.choices.length;const item=s.choices[ix];try{const a=await downloadAsset(item,(stage,detail)=>progress(stage,"Варіант "+(j+1)+" · "+detail));if(cancelled()){URL.revokeObjectURL(a.url);break}const el=a.element,w=el.videoWidth||el.naturalWidth,h=el.videoHeight||el.naturalHeight;if(Math.min(w,h)<360||(item.kind==="video"&&el.duration<1.5)){el.pause?.();URL.revokeObjectURL(a.url);continue}s.asset=el;s.assetBlob=a.blob;s.objectURL=a.url;s.selected=ix;return}catch{if(!cancelled())progress("Перевірка альтернативи","Файл недоступний · "+(j+1)+" спроба")}}
  s.note=cancelled()?"Скасовано":"Файл недоступний · використано графіку";
 }
 async function searchProviders(mode,q,progress){
@@ -213,7 +219,7 @@ async function searchScene(s,used,mode,progress=()=>{}){
    const relevantItems=(d.items||[]).filter(x=>(mode==="mixed"||x.kind===mode)&&relevant(x,job));const eligible=relevantItems.filter(x=>!used.has(x.page));reusable.push(...relevantItems.filter(x=>used.has(x.page)).map(x=>({...x,contextual:job.contextual})));
    const checked=(d.status||[]).map(x=>x.name+": "+(x.ok?x.count:"помилка")).join(" · ");s.providers=checked;
    progress("Відбір кадрів за темою","Отримано "+(d.items||[]).length+" · відповідають темі "+eligible.length);
-   eligible.sort((a,b)=>{const vids=mode==="mixed"?(b.kind==="video")-(a.kind==="video"):0;const matches=x=>job.anchors.filter(g=>g.some(v=>norm(x.title).includes(norm(v)))).length;return vids||matches(b)-matches(a)||(b.score||0)-(a.score||0)});
+   eligible.sort((a,b)=>{const vids=mode==="mixed"?(b.kind==="video")-(a.kind==="video"):0;const matches=x=>job.anchors.filter(g=>g.some(v=>norm(x.title).includes(norm(v)))).length;return vids||matches(b)-matches(a)||qualityRank(b)-qualityRank(a)});
    if(eligible.length){s.query=q;s.choices=eligible;await pickScene(s,0,progress);if(s.asset){s.contextual=job.contextual;s.note=job.contextual?"Архівні ілюстративні кадри · не обов’язково ця подія":"";return}}
    else s.note="Не знайдено кадрів, що відповідають темі. Можна додати власне відео.";
   }catch{if(!cancelled())s.note="Пошук недоступний · використано графіку"}
@@ -243,13 +249,30 @@ function sceneAt(t){if(!mediaScenes.length)return null;let index=0,prev=0;
  else if(!clips.length){const parts=estimateParts();let acc=0;for(let j=0;j<parts.length;j++){const next=acc+parts[j].duration;if(t<next||j===parts.length-1){index=j;break}acc=next}}else{index=Math.floor(Math.min(.99999,t/timelineDuration())*mediaScenes[0].parts)}
  const ix=Math.max(0,mediaScenes.findIndex(s=>index>=s.from&&index<s.to));const s=mediaScenes[ix];let start=0,end=0;if(clips.length===s.parts&&clips.length>1){start=clips.slice(0,s.from).reduce((a,c)=>a+c.duration,0);end=start+clips.slice(s.from,s.to).reduce((a,c)=>a+c.duration,0)}else if(!clips.length){const parts=estimateParts();start=parts.slice(0,s.from).reduce((a,c)=>a+c.duration,0);end=start+parts.slice(s.from,s.to).reduce((a,c)=>a+c.duration,0)}else{start=total*s.from/s.parts;end=total*s.to/s.parts}return {scene:s,ix,local:Math.max(0,t-start),duration:Math.max(1,end-start)}
 }
-function drawAutoBackdrop(t,w,h,full=false){const info=sceneAt(t);if(!info)return null;const {scene:s,ix,local,duration}=info;const area=full?h:(h>w?h*.51:h*.7);
- if(lastScene!==ix){for(const x of mediaScenes)if(x.asset?.tagName==="VIDEO")x.asset.pause();lastScene=ix;if(running&&s.asset?.tagName==="VIDEO"){s.asset.currentTime=s.reused&&Number.isFinite(s.asset.duration)?Math.min(Math.max(0,s.asset.duration-1),ix*1.7%s.asset.duration):0;s.asset.play().catch(()=>{})}}
- if(running&&s.asset?.tagName==="VIDEO"&&s.asset.paused)s.asset.play().catch(()=>{});
- if(s.asset){const alpha=full?1:ix===0?.85+Math.min(.15,local*.4):Math.min(1,local/.45);const old=mediaScenes[ix-1];if(old?.asset&&alpha<1)cover(old.asset,0,0,w,area);ctx.save();ctx.globalAlpha=alpha;ctx.translate(w/2,area/2);const zoom=full&&s.asset.tagName==="VIDEO"?1:1+Math.min(.14,.10*local/duration);ctx.scale(zoom,zoom);cover(s.asset,-w/2,-area/2,w,area);ctx.restore();if(full)return info;const fade=ctx.createLinearGradient(0,0,0,area);fade.addColorStop(0,"#101216aa");fade.addColorStop(.6,"#10121600");fade.addColorStop(1,"#101216");ctx.fillStyle=fade;ctx.fillRect(0,0,w,area);}
+function readyVisual(a){return Boolean(a&&(a.tagName==="VIDEO"?a.readyState>=2&&!a.seeking&&a.videoWidth:a.naturalWidth||a.width))}
+function prepareShot(s,ix){const v=s?.asset;if(v?.tagName!=="VIDEO")return;const offset=s.reused&&Number.isFinite(v.duration)&&v.duration>0?Math.min(Math.max(0,v.duration-1),ix*1.7%v.duration):0;if(Math.abs(v.currentTime-offset)>.12)try{v.currentTime=offset}catch{}}
+function drawAutoBackdrop(t,w,h,full=false){
+ const info=sceneAt(t);if(!info)return null;const {scene:s,ix,local,duration}=info,area=full?h:(h>w?h*.51:h*.7),asset=s.asset;
+ if(lastScene!==ix){
+  const old=mediaScenes[lastScene]?.asset;transitionFrame=null;transitionStart=null;
+  if(running&&readyVisual(old)&&asset){try{const snap=document.createElement("canvas");snap.width=Math.min(720,w);snap.height=Math.round(snap.width*area/w);cover(old,0,0,snap.width,snap.height,snap.getContext("2d"));transitionFrame=snap}catch{}}
+  old?.pause?.();lastScene=ix;playRetryAt=-Infinity;
+  if(running&&preparedScene!==ix)prepareShot(s,ix);
+ }
+ if(running&&asset?.tagName==="VIDEO"&&asset.paused&&performance.now()-playRetryAt>800){playRetryAt=performance.now();asset.play().catch(()=>{})}
+ if(running&&duration-local<.85&&ix+1<mediaScenes.length&&preparedScene!==ix+1){preparedScene=ix+1;prepareShot(mediaScenes[ix+1],ix+1)}
+ if(asset){
+  const ready=readyVisual(asset);
+  if(transitionFrame&&ready&&transitionStart===null)transitionStart=t;
+  const x=transitionFrame?(transitionStart===null?0:Math.min(1,Math.max(0,(t-transitionStart)/.65))):1,alpha=x*x*(3-2*x);
+  if(transitionFrame&&alpha<1)cover(transitionFrame,0,0,w,area);
+  if(ready){ctx.save();ctx.globalAlpha=alpha;ctx.translate(w/2,area/2);const zoom=asset.tagName==="VIDEO"?1:1+Math.min(.10,.07*local/duration);ctx.scale(zoom,zoom);cover(asset,-w/2,-area/2,w,area);ctx.restore()}
+  if(alpha>=1)transitionFrame=null;
+  if(!full){const fade=ctx.createLinearGradient(0,0,0,area);fade.addColorStop(0,"#101216aa");fade.addColorStop(.6,"#10121600");fade.addColorStop(1,"#101216");ctx.fillStyle=fade;ctx.fillRect(0,0,w,area)}
+ }
  return info
 }
-function stopAutoPlayback(){for(const s of mediaScenes)if(s.asset?.tagName==="VIDEO")s.asset.pause();lastScene=-1}
+function stopAutoPlayback(){for(const s of mediaScenes)if(s.asset?.tagName==="VIDEO")s.asset.pause();lastScene=-1;preparedScene=-1;transitionFrame=null;transitionStart=null;playRetryAt=-Infinity}
 mediaControls();
 
 async function loadMediaProviders(){const el=$("mediaProviders");if(!el)return;try{const r=await fetch("/api/media?providers=1",{signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.providers))throw Error();const active=d.providers.filter(x=>x.enabled).map(x=>x.name),off=d.providers.filter(x=>!x.enabled).map(x=>x.name);el.textContent="Джерела підключено: "+active.join(", ")+(off.length?". Потрібен ключ: "+off.join(", "):"")+". Наявність кадрів перевіряється під час пошуку."}catch{el.textContent="Не вдалося перевірити налаштування джерел."}}
