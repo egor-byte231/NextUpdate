@@ -14,7 +14,8 @@ export async function onRequest({request,env}){
  }else if(action==="create"){
   if(Number(request.headers.get("Content-Length"))>65536)return Response.json({error:"Проєкт завеликий"},{status:413});const value=await request.arrayBuffer();if(value.byteLength>65536)return Response.json({error:"Проєкт завеликий"},{status:413});body=value;headers.set("Content-Type","application/json");
  }
- try{const r=await fetch(target,{method:request.method,headers,body,redirect:"error",signal:AbortSignal.timeout(action==="upload"?120000:30000)});if(uploadPipe)await uploadPipe;
+ try{const r=await fetch(target,{method:request.method,headers,body,redirect:"error",signal:AbortSignal.timeout(action==="upload"?600000:30000)});if(uploadPipe)await uploadPipe;
  const out=new Headers();for(const k of ["Content-Type","Content-Length","Content-Disposition"])if(r.headers.has(k))out.set(k,r.headers.get(k));out.set("Cache-Control","no-store");return new Response(r.body,{status:r.status,headers:out})}
  catch{return Response.json({error:"VPS недоступний. Перевір підключення."},{status:502})}
 }
+

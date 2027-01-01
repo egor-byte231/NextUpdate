@@ -56,7 +56,7 @@ def verify_ad_manifest(m):
     if not isinstance(ad,dict) or ad.get("channel") not in AD_COLORS or ad.get("theme") not in ("cinematic","color","minimal"): raise ValueError("Invalid ad")
     scenes=m.get("scenes")
     if not isinstance(scenes,list) or len(scenes)!=2 or scenes[0].get("kind") not in ("image","video") or scenes[1].get("kind")!="image": raise ValueError("Invalid ad media")
-    ad["scroll"]=ad.get("scroll") is True and scenes[0]["kind"]=="image"
+    ad["scroll"]=ad.get("scroll") is True
     ad["reverse"]=ad.get("reverse") is True
     for key,limit in (("hook",85),("feature",85),("cta",60),("link",70),("notice",120)):
         ad[key]=clean(ad.get(key),limit)
@@ -129,25 +129,128 @@ def ad_codec(path):
     if magic.startswith(b"RIFF") and magic[8:12]==b"WEBP": return "webp"
     raise ValueError("Підтримуються PNG, JPEG і WebP")
 
+def ad_shift(a,b,w,h):
+    lo=round(h*.16);hi=round(h*.83);maxd=round((hi-lo)*.53)
+    x0=round(w*.10);x1=round(w*.82)
+    def cost(d):
+        start=max(lo,lo-d);end=min(hi,hi-d);total=detail=n=0
+        for y in range(start,end-1,4):
+            i=(y+d)*w;j=y*w
+            for x in range(x0,x1-1,4):
+                av=a[i+x];bv=b[j+x];ae=av-a[i+x+1];be=bv-b[j+x+1]
+                total+=2*abs(av-bv)+abs(ae-be);detail+=abs(ae)+abs(be);n+=1
+        return (total/(2*n),detail/n) if n else (math.inf,0)
+    stationary,_=cost(0)
+    if stationary<1.6:return "still",0
+    values=[(cost(d)[0],d) for d in range(-maxd,maxd+1)]
+    e,d=min(values)
+    if abs(d)<2:return "still",0
+    rival=min(v for v,k in values if abs(k-d)>2)
+    if cost(d)[1]<1 or e>13 or e>stationary*.78 or e>rival*.94:return "uncertain",0
+    return "move",d
+
+def ad_refine(a,b,w,h,top,bottom,d,spread):
+    # Subpixel estimate on a small sample of the original-resolution RGB image.
+    stride=w*3
+    def cost(shift):
+        start=max(top,top-shift);end=min(h-bottom,h-bottom-shift)
+        if end-start<100:return math.inf
+        total=n=0
+        for y in range(start,end,13):
+            i=(y+shift)*stride;j=y*stride
+            for x in range(w//9,w*82//100,13):
+                k=x*3+1;total+=abs(a[i+k]-b[j+k]);n+=1
+        return total/max(n,1)
+    return min(range(d-spread,d+spread+1),key=cost)
+
+def build_ad_scroll(j):
+    p=job_path(j)
+    # Whitelist the same local-only media formats as the video renderer.
+    probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-protocol_whitelist","file,pipe","-format_whitelist","mov,matroska,webm,ogg","-select_streams","v:0","-show_entries","stream=width,height:format=duration","-of","json","asset0"],cwd=p,timeout=25))
+    v=probe["streams"][0];ratio=v["height"]/v["width"]
+    if not 1.3<=ratio<=2.7:raise ValueError("Для плавного гортання потрібний вертикальний запис екрана")
+    seconds=min(24,float(probe["format"].get("duration",24)))
+    if not math.isfinite(seconds) or seconds<=.4:raise ValueError("Запис екрана надто короткий")
+    w=420;h=round(w*ratio/2)*2;gw=96;gh=round(gw*ratio/2)*2
+    top=round(h*.115);bottom=round(h*.09);body=h-top-bottom;stride=w*3;rgbsize=stride*h;gray_size=gw*gh
+    safe_top=top+round(h*.045);safe_bottom=h-bottom-round(h*.075)
+    ff(j,[*video_input(0,0),"-filter_complex",f"[0:v]trim=duration={seconds:.4f},fps=5,scale={w}:{h},split=2[a][b];[a]format=rgb24[rgb];[b]scale={gw}:{gh},format=gray[gray]","-map","[rgb]","-an","-c:v","rawvideo","-threads","1","-f","rawvideo","scroll-rgb.raw","-map","[gray]","-an","-c:v","rawvideo","-threads","1","-f","rawvideo","scroll-gray.raw"],"Декодування запису екрана на VPS",seconds,3,23)
+    count=min((p/"scroll-rgb.raw").stat().st_size//rgbsize,(p/"scroll-gray.raw").stat().st_size//gray_size,121)
+    if count<3:raise ValueError("Запис екрана має замало кадрів")
+    update(j,stage="Відновлення плавного гортання",percent=27)
+    best=None;rows=None;ref=None;direction=0;moves=0;bad=0;travel=0
+    def finish_segment():
+        nonlocal best
+        if rows is not None and (best is None or travel>best[0]):
+            leading=first if direction>=0 else ref_rgb;trailing=ref_rgb if direction>=0 else first
+            full=leading[top*stride:safe_top*stride]+bytes(rows)+trailing[safe_bottom*stride:(h-bottom)*stride]
+            best=(travel,moves,direction,first,full)
+    with (p/"scroll-rgb.raw").open("rb") as rf,(p/"scroll-gray.raw").open("rb") as gf:
+        for i in range(count):
+            if j.get("cancel"):raise RuntimeError("Скасовано")
+            rgb=rf.read(rgbsize);gray=gf.read(gray_size)
+            if ref is None:
+                first=rgb;rows=bytearray(rgb[safe_top*stride:safe_bottom*stride]);ref=gray;ref_rgb=rgb;direction=moves=bad=travel=0
+                continue
+            result,delta=ad_shift(ref,gray,gw,gh)
+            if result=="move":
+                shift=ad_refine(ref_rgb,rgb,w,h,safe_top,h-safe_bottom,round(delta*h/gh),max(3,round(h/gh)))
+                sign=1 if shift>0 else -1
+                if shift and (not direction or sign==direction) and abs(shift)<body*.8 and travel+abs(shift)+body<=12000:
+                    direction=sign;n=abs(shift)
+                    if sign>0:rows.extend(rgb[(safe_bottom-n)*stride:safe_bottom*stride])
+                    else:rows=bytearray(rgb[safe_top*stride:(safe_top+n)*stride])+rows
+                    travel+=n;moves+=1;ref=gray;ref_rgb=rgb;bad=0
+                else:bad+=1
+            elif result=="uncertain":bad+=1
+            else:bad=0
+            if bad>=4:
+                finish_segment();ref=None
+            if i%5==0:update(j,stage="Відновлення плавного гортання",percent=27+round(10*i/count))
+        finish_segment()
+    if not best or best[0]<body*.12 or best[1]<2:raise ValueError("Не вдалося знайти достатньо послідовного руху. Вимкни плавне гортання або додай довгий скриншот.")
+    travel,moves,direction,first,bodybytes=best
+    data=first[:top*stride]+bodybytes+first[(h-bottom)*stride:]
+    fullh=h+travel
+    png_write(p/"ad-scroll.png",w,fullh,[data[i*stride:(i+1)*stride] for i in range(fullh)])
+    for name in ("scroll-gray.raw","scroll-rgb.raw"):(p/name).unlink(missing_ok=True)
+    update(j,stage="Гортання відновлено",percent=38,scrollFrames=moves,scrollTravel=travel)
+    return {"width":w,"height":fullh,"viewport":h,"top":top,"bottom":bottom,"reverse":direction<0}
+
 def render_ad(j):
     p=job_path(j);m=j["manifest"];ad=m["ad"];w=m["quality"];h=w*16//9;fps=m["fps"];d=m["duration"];target=d*fps
     pw=round(w*.52/2)*2;ph=pw*2;border=max(6,round(pw*.025/2)*2);sw=pw-2*border;sh=ph-2*border
-    update(j,stage="Підготовка рекламної анімації",percent=3)
+    scroll_meta=build_ad_scroll(j) if ad["scroll"] and m["scenes"][0]["kind"]=="video" else None
+    start_percent=40 if scroll_meta else 5
+    update(j,stage="Підготовка рекламної анімації",percent=start_percent)
     ad_assets(p,ad,pw,ph);ad_ass(p/"ad.ass",m,w,h)
     inputs=ad_image_input("adbg.png",fps,"png")
-    if m["scenes"][0]["kind"]=="video": inputs+=["-stream_loop","-1",*video_input(0,0)]
+    if scroll_meta: inputs+=["-protocol_whitelist","file,pipe","-f","image2","-c:v","png","-framerate",str(fps),"-i","ad-scroll.png"]
+    elif m["scenes"][0]["kind"]=="video": inputs+=["-stream_loop","-1",*video_input(0,0)]
     else: inputs+=ad_image_input("asset0",fps,ad_codec(p/"asset0"))
     inputs+=ad_image_input("admask.png",fps,"png")
     inputs+=ad_image_input("asset1",fps,ad_codec(p/"asset1"))
     if m["audio"]: inputs+=["-protocol_whitelist","file,pipe","-f","wav","-i","assetaudio"]
     if ad["scroll"]:
-        pos=f"min(max((t-{d*.015:.5f})/{d*.76:.5f},0),1)";pos=f"1-({pos})" if ad["reverse"] else pos
-        sc=f"scale={sw}:-2,pad={sw}:max(ih\\,{sh}):0:0:color=0x141619,crop={sw}:{sh}:0:'(ih-oh)*({pos})'"
-    else: sc=f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh}"
+        pos=f"min(max((t-{d*.015:.5f})/{d*.76:.5f},0),1)"
+        # Ease in/out without pausing midway.
+        pos=f"if(lt({pos},0.1),({pos})*({pos})/0.18,if(gt({pos},0.9),1-(1-({pos}))*(1-({pos}))/0.18,(({pos})-0.05)/0.9))"
+        if scroll_meta:
+            if scroll_meta["reverse"]:pos=f"1-({pos})"
+            srcw=scroll_meta["width"];srch=scroll_meta["height"]
+            top=scroll_meta["top"];bottom=scroll_meta["bottom"];body=srch-top-bottom
+            viewport=scroll_meta["viewport"];th=round(sh*top/viewport/2)*2;bh=round(sh*bottom/viewport/2)*2;mid=sh-th-bh
+            scaled=max(mid,round(body*sw/srcw/2)*2)
+            loop=f"loop=loop=-1:size=1:start=0,setpts=N/({fps}*TB)"
+            sc=f"[1:v]split=3[header][body][footer];[header]crop={srcw}:{top}:0:0:exact=1,scale={sw}:{th},{loop}[head];[body]crop={srcw}:{body}:0:{top}:exact=1,scale={sw}:{scaled},{loop},crop={sw}:{mid}:0:'(ih-oh)*({pos})'[feed];[footer]crop={srcw}:{bottom}:0:{srch-bottom}:exact=1,scale={sw}:{bh},{loop}[foot];[head][feed][foot]vstack=inputs=3"
+        else:
+            if ad["reverse"]:pos=f"1-({pos})"
+            sc=f"[1:v]fps={fps},scale={sw}:-2,pad={sw}:max(ih\\,{sh}):0:0:color=0x141619,crop={sw}:{sh}:0:'(ih-oh)*({pos})'"
+    else: sc=f"[1:v]fps={fps},scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh}"
     logo=round(w*.50/2)*2
     filters=[
       f"[0:v]scale={w}:{h},setsar=1,format=yuv420p[bg]",
-      f"[1:v]fps={fps},{sc},setsar=1,pad={pw}:{ph}:{border}:{border}:color=0x292d34,format=rgba[front]",
+      f"{sc},setsar=1,pad={pw}:{ph}:{border}:{border}:color=0x292d34,format=rgba[front]",
       f"[2:v]scale={pw}:{ph},format=gray[mask]",
       f"[front][mask]alphamerge,rotate='-0.09+0.13*sin(2*PI*t/{d})':ow={pw+ph//3}:oh={ph+pw//3}:c=none,fade=t=out:st={d*.70:.3f}:d={d*.17:.3f}:alpha=1[phone]",
       f"[bg][phone]overlay=x='(W-w)/2+{round(w*.03)}*sin(2*PI*t/{d})':y='(H-h)/2+{round(h*.017)}*sin(3*PI*t/{d})':eval=frame:enable='lt(t,{d*.88:.3f})'[base]",
@@ -157,7 +260,7 @@ def render_ad(j):
     args=[*inputs,"-filter_complex",";".join(filters),"-map","[out]"]
     if m["audio"]: args+=["-map","4:a:0","-af","apad","-c:a","aac","-b:a","160k"]
     else: args+=["-an"]
-    ff(j,[*args,"-frames:v",str(target),"-t",str(d),"-c:v","libx264","-preset","veryfast","-crf","20","-threads",str(THREADS),"-pix_fmt","yuv420p","-movflags","+faststart","result.mp4"],"Реклама · рендеринг на VPS",d,5,92)
+    ff(j,[*args,"-frames:v",str(target),"-t",str(d),"-c:v","libx264","-preset","veryfast","-crf","20","-threads",str(THREADS),"-pix_fmt","yuv420p","-movflags","+faststart","result.mp4"],"Реклама · рендеринг на VPS",d,start_percent,97-start_percent)
     probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json","result.mp4"],cwd=p,timeout=20))
     stream=next(x for x in probe["streams"] if x["codec_type"]=="video")
     n=int(stream.get("nb_frames",0));actual=float(probe["format"]["duration"]);rate=stream["avg_frame_rate"].split("/")
@@ -329,7 +432,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_action(self):
         if not self.auth(): return self.reply(403,{"error":"Unauthorized"})
         p=urlparse(self.path);q=parse_qs(p.query);action=p.path.strip("/");jid=q.get("id",[""])[0]
-        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"ads":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
+        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"ads":True,"adServerScroll":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
         if action=="create" and self.command=="POST":
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=65536: return self.reply(413,{"error":"Invalid manifest length"})

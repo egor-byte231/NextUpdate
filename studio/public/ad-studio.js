@@ -13,7 +13,7 @@
   alert:{name:"Next Alert",accent:"#ffe100",hook:"Офіційні сповіщення про небезпеку",feature:"Стеж за офіційними попередженнями",notice:"Повітряні тривоги та сповіщення"}
  };
  const ids=["adHook","adFeature","adCTA","adLink","adDuration","adQuality","adFPS","adStyle","adMedia","adAudio","adRights","adRemoveMedia","adRemoveAudio","adNarration","adUseText","adVoice","adVoiceToken","adVoiceConsent","adSmooth","adSeek","adPlay","adStop"];
- const logos={};let channel="update",media=null,mediaURL=null,mediaToken=0,audioFile=null,audioURL=null,audioToken=0,outputURL=null,mediaLoading=false,mediaError=false,scrollResult=null,scrollBusy=false,scrollAbort=null;
+ const logos={};let channel="update",media=null,mediaURL=null,mediaFile=null,mediaToken=0,audioFile=null,audioURL=null,audioToken=0,outputURL=null,mediaLoading=false,mediaError=false,scrollResult=null,scrollBusy=false,scrollAbort=null;
  let narration=null,narrationURL=null,voiceBusy=false,voiceAbort=null;const voicePreview=el("adVoicePreview");
  let playing=false,exporting=false,cancelExport=null,frameId=0,t=0,lastDraw=0;const audioPreview=new Audio();audioPreview.loop=true;audioPreview.preload="metadata";
  const phone=document.createElement("canvas");phone.width=340;phone.height=680;const pc=phone.getContext("2d");
@@ -145,22 +145,16 @@
    smoothMessage(scrollResult?"Довгий скриншот готовий · плавний автоматичний рух.":"Звичайний скриншот. Для гортання зроби довгий скриншот або додай запис.");
    render(0);updateControls();return
   }
-  const controller=new AbortController(),token=mediaToken;scrollAbort=controller;scrollBusy=true;el("adSmoothProgress").hidden=false;el("adSmoothProgress").value=0;
-  smoothMessage("Аналізую кадри та прибираю зупинки…");updateControls();
-  try{
-   const result=await window.AdScroll.analyze(mediaURL,controller.signal,p=>{if(scrollAbort===controller){el("adSmoothProgress").value=p;smoothMessage("Аналіз гортання · "+p+"%")}});
-   if(controller.signal.aborted||mediaToken!==token)return;
-   scrollResult=result;
-   if(result){smoothMessage("Готово! Рух відновлено без пауз із послідовних кадрів.");status("Плавне гортання готове. Переглянь ролик перед експортом.")}
-   else{smoothMessage("Не вдалося надійно з'єднати кадри. Використовую оригінальний запис; спробуй довгий скриншот або повільніший запис в одному напрямку.");status("Плавне гортання недоступне для цього запису. Експорт можливий із оригінальним записом.")}
-  }catch(e){if(!controller.signal.aborted&&mediaToken===token)smoothMessage("Не вдалося проаналізувати гортання. Можна використати оригінальний запис або довгий скриншот.")}
-  finally{if(scrollAbort===controller){scrollAbort=null;scrollBusy=false;el("adSmoothProgress").hidden=true;setTime(0);seekScreen(0);render(0);updateControls()}}
+  // HEVC and high-FPS recordings are decoded sequentially on the VPS.
+  smoothMessage("Плавне гортання буде відновлено на VPS під час створення реклами. Попередній перегляд показує оригінальний запис.");
+  status("Запис готовий до серверної обробки.");render(0);updateControls()
+
  }
- function clearMedia(){mediaToken++;cancelScroll();scrollResult=null;smoothMessage("Запиши стрічку в одному напрямку, навіть із паузами, або додай довгий скриншот.");stopPreview(true);if(media instanceof HTMLVideoElement){media.pause();media.removeAttribute("src");media.load()}media=null;if(mediaURL)URL.revokeObjectURL(mediaURL);mediaURL=null;mediaLoading=false;mediaError=false;el("adMedia").value="";el("adRights").checked=false;el("adMediaStatus").textContent="Без файлу доступний демонстраційний макет.";resetResult();status("Додай власний запис екрана або скриншот для експорту.");render(0);updateControls()}
+ function clearMedia(){mediaFile=null;mediaToken++;cancelScroll();scrollResult=null;smoothMessage("Запиши стрічку в одному напрямку, навіть із паузами, або додай довгий скриншот.");stopPreview(true);if(media instanceof HTMLVideoElement){media.pause();media.removeAttribute("src");media.load()}media=null;if(mediaURL)URL.revokeObjectURL(mediaURL);mediaURL=null;mediaLoading=false;mediaError=false;el("adMedia").value="";el("adRights").checked=false;el("adMediaStatus").textContent="Без файлу доступний демонстраційний макет.";resetResult();status("Додай власний запис екрана або скриншот для експорту.");render(0);updateControls()}
  async function loadMedia(file){
   // Clear the previous URL but keep the newly chosen file selected.
   clearMedia();if(!file)return;const token=++mediaToken;mediaLoading=true;el("adMediaStatus").textContent="Відкриваю "+file.name+"…";updateControls();
-  mediaURL=URL.createObjectURL(file);const video=file.type.startsWith("video/")||/\.(mp4|mov|webm|m4v)$/i.test(file.name);
+  mediaFile=file;mediaURL=URL.createObjectURL(file);const video=file.type.startsWith("video/")||/\.(mp4|mov|webm|m4v)$/i.test(file.name);
   const item=video?document.createElement("video"):new Image();media=item;
   if(video){item.muted=true;item.loop=true;item.playsInline=true;item.preload="auto";item.addEventListener("seeked",()=>{if(token===mediaToken&&!playing&&!exporting)render(t)})}
   const event=video?"loadeddata":"load";
@@ -227,7 +221,7 @@
  async function checkAdVps(){
   try{
    const r=await renderRequest("health");
-   adVpsReady=!!r.ready&&!!r.ads;
+   adVpsReady=!!r.ready&&!!r.ads&&!!r.adServerScroll;
    adVpsMessage=adVpsReady?(r.active?"VPS підключено · є активне завдання":"VPS підключено · MP4 · 30/60 FPS"):"VPS підключено, але потрібно оновити серверний рендерер.";
   }catch(e){adVpsReady=false;adVpsMessage="VPS недоступний · "+(e.message||"перевір підключення")}
   el("adVpsStatus").textContent=adVpsMessage;updateExportGate();return adVpsReady
@@ -236,7 +230,7 @@
  function showAdDownload(j,d){
   const a=el("adDownload");a.href=serverRenderURL("download",j.id);a.download=j.channel+"-ad.mp4";a.hidden=false;
   el("adProgress").hidden=false;el("adProgress").value=100;el("adState").textContent="Відео готове";
-  status("Готово на VPS · "+Number(d.duration||j.duration).toFixed(1)+" с · "+j.fps+" FPS · "+j.quality+"p · MP4.")
+  status("Готово на VPS · "+Number(d.duration||j.duration).toFixed(1)+" с · "+j.fps+" FPS · "+j.quality+"p · MP4."+(d.scrollFrames?" Плавне гортання відновлено.":""))
  }
  async function cancelAd(){
   if(!adJob)return;
@@ -281,7 +275,7 @@
     const s=scrollResult;scroll=true;kind="image";reverse=!!s.reverse;
     if(s.kind==="image")screen=await imageBlob(s.image);
     else{const c=document.createElement("canvas");c.width=s.fw;c.height=s.top+s.image.height+s.bottom;const g=c.getContext("2d");g.drawImage(s.chrome,0,0,s.fw,s.top,0,0,s.fw,s.top);g.drawImage(s.image,0,s.top);g.drawImage(s.chrome,0,s.fh-s.bottom,s.fw,s.bottom,0,s.top+s.image.height,s.fw,s.bottom);screen=await imageBlob(c)}
-   }else if(media instanceof HTMLVideoElement){kind="video";screen=await (await fetch(mediaURL)).blob()}
+   }else if(media instanceof HTMLVideoElement){kind="video";screen=mediaFile||await (await fetch(mediaURL)).blob();scroll=el("adSmooth").checked}
    else{kind="image";screen=await imageBlob(media)}
    const lr=await fetch("/ad-assets/"+channel+".webp");if(!lr.ok)throw Error("Не вдалося завантажити логотип.");
    const files=[{slot:"0",blob:screen},{slot:"1",blob:await lr.blob()}];
