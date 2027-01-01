@@ -35,8 +35,8 @@ function safeLicense(name,url,author){
 async function request(url,headers={}){const r=await fetch(url,{headers:{"User-Agent":agent,"Accept":"application/json",...headers},signal:AbortSignal.timeout(7000),redirect:"error"});if(!r.ok)throw Error("HTTP "+r.status);const d=await r.json();if(d.error)throw Error("Search unavailable");return d}
 const params=o=>new URLSearchParams(o);
 const imageMime=/^image\/(jpeg|png|webp)$/;
-async function openverse(q,source){
- const d=await request("https://api.openverse.org/v1/images/?"+params({q,license:"cc0,pdm,by",page_size:"20",...(source?{source}:{})}));
+async function openverse(q,source,page=1){
+ const d=await request("https://api.openverse.org/v1/images/?"+params({q,license:"cc0,pdm,by",page_size:"20",page:String(page),...(source?{source}:{})}));
  return (d.results||[]).flatMap((x,index)=>{
   const url=fileURL(x.url),page=httpsURL(x.foreign_landing_url),author=plain(x.creator,160),title=plain(x.title,160);
   const lic=safeLicense(x.license==="by"?"CC BY "+x.license_version:x.license,x.license_url,author);
@@ -66,8 +66,8 @@ function commonsItems(d,kind,source){
 }
 const commonsAPI="https://commons.wikimedia.org/w/api.php?";
 const commonsBase={action:"query",format:"json",formatversion:"2",prop:"imageinfo",iiprop:"url|mime|size|extmetadata"};
-async function commons(q,kind){
- const p=params({...commonsBase,generator:"search",gsrnamespace:"6",gsrlimit:"18",gsrsearch:q+(kind==="video"?" filetype:video":" filetype:bitmap"),...(kind==="image"?{iiurlwidth:"1280"}:{prop:"videoinfo",viprop:"url|mime|size|extmetadata|derivatives",iiprop:undefined})});
+async function commons(q,kind,page=1){
+ const p=params({...commonsBase,generator:"search",gsrnamespace:"6",gsrlimit:"18",gsroffset:String((page-1)*18),gsrsearch:q+(kind==="video"?" filetype:video":" filetype:bitmap"),...(kind==="image"?{iiurlwidth:"1280"}:{prop:"videoinfo",viprop:"url|mime|size|extmetadata|derivatives",iiprop:undefined})});
  if(kind==="video")p.delete("iiprop");return commonsItems(await request(commonsAPI+p),kind,"Wikimedia Commons");
 }
 async function wikipedia(q){
@@ -78,9 +78,9 @@ async function wikipedia(q){
  return commonsItems(await request(commonsAPI+params({...commonsBase,titles:names.map(x=>"File:"+x).join("|"),iiurlwidth:"1280"})),"image","Wikipedia / Wikimedia Commons");
 }
 const pexelsLicense={license:"Pexels License",licenseURL:"https://www.pexels.com/license/"};
-async function pexels(q,kind,key){
+async function pexels(q,kind,key,page=1){
  const video=kind==="video";
- const d=await request("https://api.pexels.com/v1/"+(video?"videos/search":"search")+"?"+params({query:q,per_page:"12",...(video?{}:{orientation:"landscape"})}),{Authorization:key});
+ const d=await request("https://api.pexels.com/v1/"+(video?"videos/search":"search")+"?"+params({query:q,per_page:"12",page:String(page),...(video?{}:{orientation:"landscape"})}),{Authorization:key});
  return (video?d.videos||[]:d.photos||[]).flatMap((x,index)=>{
   const page=validURL(x.url,"www.pexels.com"),author=plain(video?x.user?.name:x.photographer,160),title=plain(video?new URL(page||"https://www.pexels.com").pathname.replace(/[/-]/g," "):x.alt||q,160);
   if(!page||!author||!title||unsafe.test(title))return [];
@@ -103,9 +103,9 @@ async function cached(name,query,origin,loader,{required=false,ttl=86400}={}){
  const data=await loader();if(cache){try{await cache.put(key,Response.json(data,{headers:{"Cache-Control":"public, max-age="+ttl}}))}catch(e){if(required)throw Error("Cannot cache provider response")}}
  return data;
 }
-async function pixabay(q,kind,key,origin){
- return cached("pixabay-"+kind,q,origin,async()=>{
-  const video=kind==="video",p=params({key,q,safesearch:"true",per_page:"18",...(video?{video_type:"film"}:{image_type:"photo",orientation:"horizontal"})});
+async function pixabay(q,kind,key,origin,page=1){
+ return cached("pixabay-"+kind+(page>1?"-page-"+page:""),q,origin,async()=>{
+  const video=kind==="video",p=params({key,q,safesearch:"true",per_page:"18",page:String(page),...(video?{video_type:"film"}:{image_type:"photo",orientation:"horizontal"})});
   const d=await request("https://pixabay.com/api/"+(video?"videos/":"")+"?"+p);
   return (d.hits||[]).flatMap((x,index)=>{
    const page=videoPage(x.pageURL,["pixabay.com","www.pixabay.com"]),author=plain(x.user,160),title=plain(x.tags,160);
@@ -126,11 +126,11 @@ async function coverr(q,key){
   return url?[{id:"coverr-"+x.id,kind:"video",title,author:"Coverr",url,page,source:"Coverr",searchText:plain((x.description||"")+" "+(x.tags||[]).join(" "),400),...stockLicense("Coverr License","https://coverr.co/license"),width:x.max_width||0,height:x.max_height||0,score:112-index*3}]:[];
  });
 }
-async function archive(q,origin,kind="video"){
- return cached("internet-archive-"+kind,q,origin,async()=>{
+async function archive(q,origin,kind="video",page=1){
+ return cached("internet-archive-"+kind+(page>1?"-page-"+page:""),q,origin,async()=>{
  const terms=q.replace(/[^\p{L}\p{N} '-]/gu," ").trim().split(/\s+/).filter(Boolean).map(t=>'"'+t+'"').join(" AND ");
  if(!terms)return [];
- const search=params({q:"("+terms+") AND mediatype:"+(kind==="video"?"movies":"image")+" AND licenseurl:*",rows:"8",output:"json"});
+ const search=params({q:"("+terms+") AND mediatype:"+(kind==="video"?"movies":"image")+" AND licenseurl:*",rows:"8",page:String(page),output:"json"});
  search.append("fl[]","identifier");search.append("fl[]","title");search.append("fl[]","licenseurl");
  const d=await request("https://archive.org/advancedsearch.php?"+search);
  const candidates=(d.response?.docs||[]).filter(x=>/^[\w.-]+$/.test(x.identifier||"")&&!unsafe.test(flatText(x.title))).slice(0,3);
@@ -230,7 +230,7 @@ export async function onRequestGet({request:incoming,env={}}){
  const incomingURL=new URL(incoming.url),p=incomingURL.searchParams,origin=incomingURL.origin;
  if(p.has("providers"))return Response.json({providers:[{name:"Wikimedia Commons",enabled:true},{name:"Openverse",enabled:true},{name:"Wikipedia",enabled:true},{name:"Wikidata / Commons",enabled:true},{name:"NASA",enabled:true},{name:"Art Institute of Chicago",enabled:true},{name:"Cleveland Museum of Art",enabled:true},{name:"The Met",enabled:true},{name:"iNaturalist",enabled:true},...peerHosts.map(h=>({name:"PeerTube · "+h,enabled:true})),{name:"Internet Archive",enabled:true},{name:"Library of Congress",enabled:true},{name:"Pixabay",enabled:Boolean(env.PIXABAY_API_KEY)},{name:"Coverr",enabled:Boolean(env.COVERR_API_KEY)},{name:"Europeana",enabled:Boolean(env.EUROPEANA_API_KEY)},{name:"Pexels",enabled:Boolean(env.PEXELS_API_KEY)}]});
  if(p.has("asset"))return asset(p.get("asset"));
- const q=plain(p.get("q"),100),mode=p.get("mode")||"mixed";
+ const q=plain(p.get("q"),100),mode=p.get("mode")||"mixed",page=Math.max(1,Math.min(4,Math.trunc(Number(p.get("page"))||1)));
  if(!["image","video","mixed"].includes(mode))return Response.json({items:[],message:"Невідомий режим."},{status:400});
  if(q.length<3||unsafe.test(q))return Response.json({items:[],message:"Тема потребує окремої редакційної перевірки."});
  const jobs=[];
@@ -239,25 +239,26 @@ export async function onRequestGet({request:incoming,env={}}){
  const nature=/animal|bird|plant|wildlife|nature|forest|species|biodiversity|тварин|птах|рослин|природ|ліс/i.test(q);
 
  const add=(name,promise)=>jobs.push({name,promise});
- if(mode!=="video"){add("Wikimedia фото",commons(q,"image"));add("Openverse (Flickr / Smithsonian / Commons)",openverse(q));add("Flickr / Openverse",openverse(q,"flickr"));if(env.PEXELS_API_KEY)add("Pexels фото",pexels(q,"image",env.PEXELS_API_KEY));}
- if(mode!=="image"){add("Wikimedia відео",commons(q,"video"));add("Internet Archive",archive(q,origin));add("Library of Congress",libraryOfCongress(q,origin));if(env.PEXELS_API_KEY)add("Pexels відео",pexels(q,"video",env.PEXELS_API_KEY));if(env.COVERR_API_KEY)add("Coverr",coverr(q,env.COVERR_API_KEY));if(env.PIXABAY_API_KEY)add("Pixabay відео",pixabay(q,"video",env.PIXABAY_API_KEY,origin));if(env.EUROPEANA_API_KEY)add("Europeana",europeana(q,env.EUROPEANA_API_KEY,origin));}
- if(mode!=="video"){add("Wikidata фото",wikidata(q,"image"));add("Internet Archive фото",archive(q,origin,"image"));add("Library of Congress фото",libraryOfCongress(q,origin,"image"));if(science)add("NASA фото",nasa(q,"image"));if(culture){add("Art Institute of Chicago",chicago(q));add("Cleveland Museum of Art",cleveland(q));add("The Met",met(q))}if(nature)add("iNaturalist",inaturalist(q))}
- if(mode!=="image"){add("Wikidata відео",wikidata(q,"video"));if(science)add("NASA відео",nasa(q,"video"));for(const h of peerHosts)add("PeerTube · "+h,cached("peertube-"+h,q,origin,()=>peerTube(q,h),{ttl:3600}))}
- if(mode!=="video"&&env.PIXABAY_API_KEY)add("Pixabay фото",pixabay(q,"image",env.PIXABAY_API_KEY,origin));
+ if(mode!=="video"){add("Wikimedia фото",commons(q,"image",page));add("Openverse (Flickr / Smithsonian / Commons)",openverse(q,undefined,page));add("Flickr / Openverse",openverse(q,"flickr",page));if(env.PEXELS_API_KEY)add("Pexels фото",pexels(q,"image",env.PEXELS_API_KEY,page));}
+ if(mode!=="image"){add("Wikimedia відео",commons(q,"video",page));add("Internet Archive",archive(q,origin,"video",page));if(page===1)add("Library of Congress",libraryOfCongress(q,origin));if(env.PEXELS_API_KEY)add("Pexels відео",pexels(q,"video",env.PEXELS_API_KEY,page));if(page===1&&env.COVERR_API_KEY)add("Coverr",coverr(q,env.COVERR_API_KEY));if(env.PIXABAY_API_KEY)add("Pixabay відео",pixabay(q,"video",env.PIXABAY_API_KEY,origin,page));if(page===1&&env.EUROPEANA_API_KEY)add("Europeana",europeana(q,env.EUROPEANA_API_KEY,origin));}
+ if(page===1&&mode!=="video"){add("Wikidata фото",wikidata(q,"image"));add("Library of Congress фото",libraryOfCongress(q,origin,"image"));if(science)add("NASA фото",nasa(q,"image"));if(culture){add("Art Institute of Chicago",chicago(q));add("Cleveland Museum of Art",cleveland(q));add("The Met",met(q))}if(nature)add("iNaturalist",inaturalist(q))}
+ if(page===1&&mode!=="image"){add("Wikidata відео",wikidata(q,"video"));if(science)add("NASA відео",nasa(q,"video"));for(const h of peerHosts)add("PeerTube · "+h,cached("peertube-"+h,q,origin,()=>peerTube(q,h),{ttl:3600}))}
+ if(mode!=="video")add("Internet Archive фото",archive(q,origin,"image",page));
+ if(mode!=="video"&&env.PIXABAY_API_KEY)add("Pixabay фото",pixabay(q,"image",env.PIXABAY_API_KEY,origin,page));
  async function finishSearch(report=()=>{}){
  report({type:"start",sources:jobs.map(x=>x.name)});
  const results=await Promise.allSettled(jobs.map(x=>x.promise.then(items=>{items=items.filter(editorialItem);report({type:"source",name:x.name,ok:true,count:items.length});return items},e=>{report({type:"source",name:x.name,ok:false,count:0});throw e})));
  const status=jobs.map((x,i)=>({name:x.name,ok:results[i].status==="fulfilled",count:results[i].status==="fulfilled"?results[i].value.length:0}));
  let items=results.flatMap(x=>x.status==="fulfilled"?x.value:[]);
- if(mode!=="video"&&!items.some(x=>x.kind==="image")){
+ if(page===1&&mode!=="video"&&!items.some(x=>x.kind==="image")){
   try{report({type:"fallback",name:"Wikipedia"});const found=(await wikipedia(q)).filter(editorialItem);items.push(...found);status.push({name:"Wikipedia",ok:true,count:found.length});report({type:"source",...status.at(-1)})}catch{status.push({name:"Wikipedia",ok:false,count:0});report({type:"source",...status.at(-1)})}
  }
- const seen=new Set();items=items.sort((a,b)=>b.score-a.score).filter(x=>{const u=x.kind+":"+(x.source==="Coverr"?x.id:x.page);if(seen.has(u))return false;seen.add(u);return true});
+ const seen=new Set();items=items.sort((a,b)=>b.score-a.score).filter(x=>{const u=x.kind+":"+(x.source==="Coverr"?x.id:x.page||x.url);if(seen.has(u))return false;seen.add(u);return true});
  // Preserve both types for mixed selection.
  function varied(list,max){const groups=new Map();for(const x of list){if(!groups.has(x.source))groups.set(x.source,[]);groups.get(x.source).push(x)}const out=[];while(out.length<max&&[...groups.values()].some(g=>g.length)){for(const g of groups.values())if(g.length&&out.length<max)out.push(g.shift())}return out}
  if(mode==="mixed")items=[...varied(items.filter(x=>x.kind==="image"),24),...varied(items.filter(x=>x.kind==="video"),32)];
  else items=varied(items,48);
- return {items,status,partial:status.some(x=>!x.ok),message:items.length?"":status.every(x=>!x.ok)?"Усі джерела тимчасово недоступні.":"Не знайдено дозволених матеріалів."};
+ return {items,status,page,partial:status.some(x=>!x.ok),message:items.length?"":status.every(x=>!x.ok)?"Усі джерела тимчасово недоступні.":"Не знайдено дозволених матеріалів."};
  }
  if(p.get("stream")!=="1")return Response.json(await finishSearch());
  const encoder=new TextEncoder();let closed=false;
