@@ -19,6 +19,63 @@ const topics=[
  {rx:/парламент|депутат/i,queries:["parliament plenary session","parliament debate"],anchors:[["parliament","legislature","parlament","парламент","депутат"]]},
  {rx:/нов(ий|ого|оріч)|салют|феєрверк/i,queries:["Ukraine New Year celebration","Ukraine New Year fireworks"],anchors:[["ukrain","kyiv","україн","київ"],["new year","celebration","firework","новоріч","новий рік"]]}
 ];
+// Country-level context is a fallback, not proof that the footage depicts the reported event.
+// Names are search aliases for archival footage, not assertions about current office holders.
+const countries=[
+ [/україн|київ|києв|зеленськ|верховн.{0,8}рад/i,"Ukraine",["ukrain","україн","kyiv","kiev","київ","києв"],["Volodymyr Zelenskyy",["zelensky","zelenski","zełenski","зеленськ","зеленск"]]],
+ [/польщ|польськ|варшав|навроцьк|туск/i,"Poland",["poland","polish","polska","warsaw","warszaw","польщ","польськ","варшав"],["Karol Nawrocki",["nawrocki","навроцьк"]]],
+ [/німеччин|німецьк|берлін|мерц|бундестаг/i,"Germany",["germany","german","deutschland","berlin","німеччин","німецьк","берлін"],["Friedrich Merz",["friedrich merz","фрідріх мерц"]]],
+ [/франці|француз|париж|макрон/i,"France",["france","french","paris","франці","француз","париж"],["Emmanuel Macron",["macron","макрон"]]],
+ [/сша|сполучен.{0,12}штат|американ|вашингтон|трамп/i,"United States",["united states","american","washington","white house","сша","американ","вашингтон"],["Donald Trump",["donald trump","дональд трамп"]]],
+ [/росі[яїєю]|російськ|кремл|москв|москв[аі]|путін/i,"Russia",["russia","russian","moscow","kremlin","росі","російськ","москв","кремл"],["Vladimir Putin",["putin","путін","путин"]]],
+ [/великобритан|британі|британськ|лондон|стармер/i,"United Kingdom",["united kingdom","britain","british","london","британ","лондон"],["Keir Starmer",["starmer","стармер"]]],
+ [/італі|італійськ|римі|мелоні/i,"Italy",["italy","italian","roma","rome","італі","рим"],["Giorgia Meloni",["meloni","мелоні"]]],
+ [/іспані|іспанськ|мадрид/i,"Spain",["spain","spanish","españa","madrid","іспан","мадрид"]],
+ [/кита[йюї]|китайськ|пекін|цзіньпін/i,"China",["china","chinese","beijing","китай","пекін"],["Xi Jinping",["xi jinping","цзіньпін"]]],
+ [/казахстан|казахськ|астан|токаєв|токаев/i,"Kazakhstan",["kazakh","astana","казах","астан"],["Kassym Jomart Tokayev",["tokayev","токаєв","токаев"]]],
+ [/канад|оттав/i,"Canada",["canada","canadian","ottawa","канад","оттав"]],
+ [/австралі|сідне[йюї]|канберр/i,"Australia",["australia","australian","sydney","canberra","австралі","сідней"]],
+ [/нов[аої] зеланд|новозеланд/i,"New Zealand",["new zealand","wellington","зеланд"]],
+ [/японі|японськ|токіо/i,"Japan",["japan","japanese","tokyo","япон","токіо"]],
+ [/південн.{0,10}коре|сеул/i,"South Korea",["south korea","republic of korea","seoul","південна корея","сеул"]],
+ [/інді[яїєю]|індійськ|нью делі|моді/i,"India",["india","indian","new delhi","інді","делі"],["Narendra Modi",["narendra modi","нарендра моді"]]],
+ [/туреччин|турецьк|анкар|ердоган/i,"Turkey",["turkey","türkiye","turkish","ankara","туреччин","турецьк","анкар"],["Recep Tayyip Erdogan",["erdogan","erdoğan","ердоган"]]],
+ [/ізраїл|ізраїльськ|нетаньягу/i,"Israel",["israel","israeli","tel aviv","ізраїл"],["Benjamin Netanyahu",["netanyahu","нетаньягу"]]],
+ [/іран|тегеран/i,"Iran",["iran","iranian","tehran","іран","тегеран"]],
+ [/білорус|мінськ|лукашенк/i,"Belarus",["belarus","minsk","білорус","мінськ"],["Alexander Lukashenko",["lukashenko","лукашенк"]]],
+ [/литв|литовськ|вільнюс/i,"Lithuania",["lithuania","lithuanian","vilnius","литв","вільнюс"]],
+ [/латві|латвійськ|риз[іи]/i,"Latvia",["latvia","latvian","riga","латві","рига"]],
+ [/естон|таллін/i,"Estonia",["estonia","estonian","tallinn","естон","таллін"]],
+ [/чехі|чеськ|праз[іи]/i,"Czech Republic",["czech","prague","praha","чех","праг"]],
+ [/словаччин|словацьк|братислав/i,"Slovakia",["slovakia","slovak","bratislava","словаччин","братислав"]],
+ [/угорщин|угорськ|будапешт|орбан/i,"Hungary",["hungary","hungarian","budapest","угор","будапешт"],["Viktor Orban",["viktor orban","viktor orbán","віктор орбан"]]],
+ [/румуні|румунськ|бухарест/i,"Romania",["romania","romanian","bucharest","румун","бухарест"]],
+ [/молдов|кишинів|кишинева/i,"Moldova",["moldova","moldovan","chisinau","chișinău","молдов","кишин"]],
+ [/австрі|австрійськ|відень|відні/i,"Austria",["austria","austrian","vienna","wien","австрі","відень"]],
+ [/швейцарі|швейцарськ|(?:^|[^\p{L}])берн(?:і|а|у)?(?:$|[^\p{L}])/iu,"Switzerland",["switzerland","swiss","bern","швейцар","берн"]],
+ [/нідерланд|голланд|амстердам/i,"Netherlands",["netherlands","dutch","amsterdam","нідерланд","амстердам"]],
+ [/бельгі|бельгійськ/i,"Belgium",["belgium","belgian","brussels","бельгі"]],
+ [/швеці|шведськ|стокгольм/i,"Sweden",["sweden","swedish","stockholm","швеці","стокгольм"]],
+ [/норвегі|норвезьк|осло/i,"Norway",["norway","norwegian","oslo","норвег","осло"]],
+ [/фінлянді|фінськ|гельсінкі/i,"Finland",["finland","finnish","helsinki","фінлянді","гельсінкі"]],
+ [/дані[яїєю]|данськ|копенгаген/i,"Denmark",["denmark","danish","copenhagen","дані","копенгаген"]],
+ [/бразилі|бразильськ/i,"Brazil",["brazil","brazilian","brasilia","бразил"]],
+ [/євросоюз|європейськ.{0,8}союз|європарламент|єврокомісі|брюссел/i,"European Union",["european union","european parliament","european commission","brussels","євросоюз","європарламент","єврокомісі","брюссел"]]
+];
+const institutionAnchors=["parliament","government","president","prime minister","cabinet","press conference","ministry","legislature","parlament","bundestag","sejm","rada","парламент","уряд","президент","прем'єр","міністер","рада","державн"];
+function contextualSearches(text,context){
+ const explicit=countries.filter(c=>c[0].test(text)).sort((a,b)=>text.search(a[0])-text.search(b[0]));const nearby=countries.filter(c=>c[0].test(context||""));
+ // Do not infer a country from an ambiguous multi-country paragraph.
+ const found=explicit.length?explicit:nearby.length===1?nearby:[];
+ const groups=found.slice(0,2).map(([,name,place,leader])=>[
+  ...(leader?[{q:leader[0],anchors:[leader[1]],label:name+" · публічні виступи"}]:[]),
+  {q:name+" parliament",anchors:[place,institutionAnchors],label:name+" · державні установи"},
+  {q:name+" government press conference",anchors:[place,institutionAnchors],label:name+" · офіційні виступи"},
+  {q:name+" capital city",anchors:[place,["cityscape","skyline","city centre","city center","capital city","downtown","city square","aerial view","міський пейзаж","панорама","площа"]],label:name+" · місто та архітектура"}
+ ]);
+ return Array.from({length:4},(_,i)=>groups.flatMap(g=>g[i]?[g[i]]:[])).flat();
+}
+
 function norm(s){return String(s||"").toLocaleLowerCase("uk").normalize("NFKC").replace(/[_-]/g," ")}
 function keywords(text){
  if(risky.test(text))return {queries:[],anchors:[]};
@@ -43,7 +100,17 @@ function planScenes(){
  if(offset!==parts.length){ranges=parts.map((p,i)=>({from:i,to:i+1,context:p}))}
  const limit=dynamic?16:7;
  while(ranges.length>limit){let k=0,best=Infinity;for(let i=0;i<ranges.length-1;i++){const cost=(ranges[i].context===ranges[i+1].context?0:100)+(ranges[i+1].to-ranges[i].from);if(cost<best){best=cost;k=i}}ranges.splice(k,2,{from:ranges[k].from,to:ranges[k+1].to,context:ranges[k].context===ranges[k+1].context?ranges[k].context:parts.slice(ranges[k].from,ranges[k+1].to).join(" ")})}
- return ranges.map(({from,to,context})=>{const text=parts.slice(from,to).join(" "),reviewOnly=risky.test(text),concept=reviewOnly?{queries:[],anchors:[]}:topics.find(x=>x.rx.test(text))||topics.find(x=>x.rx.test(context)&&!risky.test(context))||keywords(text);return {from,to,parts:parts.length,text,query:concept.queries[0]||"",queries:concept.queries,anchors:concept.anchors,reviewOnly,choices:[],selected:-1,asset:null,objectURL:null,note:""}});
+ return ranges.map(({from,to,context})=>{
+  const text=parts.slice(from,to).join(" "),sensitive=risky.test(text),fallbacks=contextualSearches(text,context).filter(x=>!sensitive||!x.q.endsWith(" capital city")),reviewOnly=sensitive&&!fallbacks.length;
+  const explicit=countries.filter(c=>c[0].test(text)),nearby=countries.filter(c=>c[0].test(context||"")),country=explicit.length===1?explicit[0]:!explicit.length&&nearby.length===1?nearby[0]:null;
+  let concept=sensitive?{queries:[],anchors:[]}:topics.find(x=>x.rx.test(text))||topics.find(x=>x.rx.test(context)&&!risky.test(context))||keywords(text);
+  // A generic parliament/election/holiday search must not accidentally pick another country.
+  if(country&&concept.queries.some(q=>/^(election |ballot |parliament |Ukraine New Year)/i.test(q))){
+   const [,name,place]=country;
+   concept={queries:concept.queries.map(q=>name+" "+q.replace(/^Ukraine /i,"")),anchors:[place,...concept.anchors.filter(g=>!g.includes("ukrain"))]};
+  }
+  return {from,to,parts:parts.length,text,query:concept.queries[0]||fallbacks[0]?.q||"",queries:concept.queries,anchors:concept.anchors,fallbacks,reviewOnly,contextual:false,choices:[],selected:-1,asset:null,objectURL:null,note:""};
+ });
 }
 function releaseScene(s){if(s.asset?.tagName==="VIDEO")s.asset.pause();if(s.objectURL)URL.revokeObjectURL(s.objectURL);s.asset=null;s.objectURL=null}
 function hasAutoMedia(){return mediaScenes.some(s=>s.asset)}
@@ -58,15 +125,15 @@ function sceneCardList(){
  if(s.asset?.tagName==="IMG"){thumb=document.createElement("img");thumb.src=s.objectURL;thumb.alt="Ілюстративний кадр"}
  else if(s.asset?.tagName==="VIDEO"){thumb=document.createElement("video");thumb.src=s.objectURL;thumb.muted=true;thumb.playsInline=true;thumb.preload="metadata";thumb.controls=true}
  else{thumb=document.createElement("div");thumb.className="scene-thumb";thumb.textContent="Графіка"}
- const body=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("small");title.textContent="Кадр "+(i+1)+" · "+(item?.title||s.query||"Графіка");meta.textContent=item?(item.kind==="video"?"Відео":"Фото")+" · "+item.license+" · "+(item.source||"")+(s.reused?" · інший фрагмент того самого відео":""):s.note||"Без знайденого кадру";body.append(title,meta);const context=document.createElement("small");context.textContent=s.text;body.append(context);if(s.providers){const ds=document.createElement("details"),sum=document.createElement("summary"),stat=document.createElement("small");sum.textContent="Результати джерел";stat.textContent=s.providers;ds.append(sum,stat);body.append(ds)}
+ const body=document.createElement("div"),title=document.createElement("strong"),meta=document.createElement("small");title.textContent="Кадр "+(i+1)+" · "+(item?.title||s.query||"Графіка");meta.textContent=item?(item.kind==="video"?"Відео":"Фото")+" · "+item.license+" · "+(item.source||"")+(s.contextual?" · архівна ілюстрація країни":"")+(s.reused?" · інший фрагмент того самого відео":""):s.note||"Без знайденого кадру";body.append(title,meta);const context=document.createElement("small");context.textContent=s.text;body.append(context);if(s.providers){const ds=document.createElement("details"),sum=document.createElement("summary"),stat=document.createElement("small");sum.textContent="Результати джерел";stat.textContent=s.providers;ds.append(sum,stat);body.append(ds)}
  if(item?.page){const a=document.createElement("a");a.href=item.page;a.target="_blank";a.rel="noopener noreferrer";a.textContent="Джерело · "+(item.author||"Public domain");body.append(a)}
  const controls=document.createElement("div");controls.className="scene-buttons";
  const next=document.createElement("button");next.textContent="Інший кадр";next.disabled=!s.choices.some(x=>x.url);next.dataset.unavailable=String(!s.choices.some(x=>x.url));next.onclick=async()=>{if(mediaBusy||running||busy)return;mediaBusy=true;mediaAbort=new AbortController();buttons();try{await pickScene(s,(s.selected+1+s.choices.length)%s.choices.length,(stage,detail)=>task(stage,null,"Кадр "+(i+1)+" · "+detail));mountStatus();$("mediaReview").checked=false;resetOutput();sceneCardList();draw(0)}finally{mediaBusy=false;mediaAbort=null;buttons()}};
  const remove=document.createElement("button");remove.textContent="Без кадру";remove.onclick=()=>{if(mediaBusy||running||busy)return;releaseScene(s);s.selected=-1;$("mediaReview").checked=false;resetOutput();sceneCardList();draw(0);buttons()};const query=document.createElement("input");query.type="text";query.maxLength=100;query.value=s.query;query.placeholder="Пошуковий запит";query.setAttribute("aria-label","Пошуковий запит для сцени "+(i+1));query.dataset.unavailable=String(s.reviewOnly);
- const retry=document.createElement("button");retry.textContent="Шукати знову";retry.dataset.unavailable=String(s.reviewOnly);retry.onclick=async()=>{if(mediaBusy||running||busy||s.reviewOnly)return;const q=query.value.trim();if(q.length<3||risky.test(q)){say("Введи безпечний пошуковий запит від 3 символів.");return}mediaBusy=true;mediaAbort=new AbortController();buttons();try{releaseScene(s);s.query=q;s.queries=[q];mediaSearchCache.delete($("mediaMode").value+"|"+q.toLowerCase());s.anchors=q.toLowerCase().split(/\s+/).filter(w=>w.length>2).slice(0,3).map(w=>[w]);s.choices=[];s.selected=-1;await searchScene(s,new Set(mediaScenes.filter(x=>x!==s).map(x=>x.choices[x.selected]?.page).filter(Boolean)),$("mediaMode").value,(stage,detail)=>task(stage,null,"Кадр "+(i+1)+" · "+detail));$("mediaReview").checked=false;resetOutput();mountStatus();sceneCardList();draw(0)}finally{mediaBusy=false;mediaAbort=null;buttons()}};
- const local=document.createElement("input");local.type="file";local.accept="video/*,image/*";local.setAttribute("aria-label","Власний файл для кадру "+(i+1));local.onchange=async()=>{const f=local.files?.[0];if(!f||mediaBusy||running||busy)return;const kind=f.type.startsWith("video/")?"video":f.type.startsWith("image/")?"image":"";if(!kind||f.size>40*1024*1024||($("mediaMode").value!=="mixed"&&$("mediaMode").value!==kind)){say("Файл до 40 МБ і відповідного типу.");return}mediaBusy=true;mediaAbort=new AbortController();buttons();try{task("Перевірка власного файлу",null,"Кадр "+(i+1));const a=await decodeAsset(f,kind);if(cancelled()){URL.revokeObjectURL(a.url);mountStatus();return}releaseScene(s);s.choices=[{id:"local-"+i,kind,title:f.name,source:"Власний файл",author:"Завантажено редактором",license:"Права підтверджує редактор",licenseURL:"",page:""}];s.selected=0;s.asset=a.element;s.objectURL=a.url;$("mediaReview").checked=false;resetOutput();mountStatus();sceneCardList();draw(0)}catch(e){taskError(e.message)}finally{mediaBusy=false;mediaAbort=null;buttons()}};
+ const retry=document.createElement("button");retry.textContent="Шукати знову";retry.dataset.unavailable=String(s.reviewOnly);retry.onclick=async()=>{if(mediaBusy||running||busy||s.reviewOnly)return;const q=query.value.trim();if(q.length<3||risky.test(q)){say("Введи безпечний пошуковий запит від 3 символів.");return}mediaBusy=true;mediaAbort=new AbortController();buttons();try{releaseScene(s);s.query=q;s.queries=[q];s.fallbacks=[];s.contextual=false;mediaSearchCache.delete($("mediaMode").value+"|"+q.toLowerCase());s.anchors=q.toLowerCase().split(/\s+/).filter(w=>w.length>2).slice(0,3).map(w=>[w]);s.choices=[];s.selected=-1;await searchScene(s,new Set(mediaScenes.filter(x=>x!==s).map(x=>x.choices[x.selected]?.page).filter(Boolean)),$("mediaMode").value,(stage,detail)=>task(stage,null,"Кадр "+(i+1)+" · "+detail));$("mediaReview").checked=false;resetOutput();mountStatus();sceneCardList();draw(0)}finally{mediaBusy=false;mediaAbort=null;buttons()}};
+ const local=document.createElement("input");local.type="file";local.accept="video/*,image/*";local.setAttribute("aria-label","Власний файл для кадру "+(i+1));local.onchange=async()=>{const f=local.files?.[0];if(!f||mediaBusy||running||busy)return;const kind=f.type.startsWith("video/")?"video":f.type.startsWith("image/")?"image":"";if(!kind||f.size>40*1024*1024||($("mediaMode").value!=="mixed"&&$("mediaMode").value!==kind)){say("Файл до 40 МБ і відповідного типу.");return}mediaBusy=true;mediaAbort=new AbortController();buttons();try{task("Перевірка власного файлу",null,"Кадр "+(i+1));const a=await decodeAsset(f,kind);if(cancelled()){URL.revokeObjectURL(a.url);mountStatus();return}releaseScene(s);s.contextual=false;s.reused=false;s.choices=[{id:"local-"+i,kind,title:f.name,source:"Власний файл",author:"Завантажено редактором",license:"Права підтверджує редактор",licenseURL:"",page:""}];s.selected=0;s.asset=a.element;s.objectURL=a.url;$("mediaReview").checked=false;resetOutput();mountStatus();sceneCardList();draw(0)}catch(e){taskError(e.message)}finally{mediaBusy=false;mediaAbort=null;buttons()}};
  controls.append(next,remove,retry);body.append(query,controls,local);card.append(thumb,body);list.append(card)});
- if(sceneCreditURL)URL.revokeObjectURL(sceneCreditURL);const credits=mediaScenes.flatMap((s,i)=>{const x=s.choices[s.selected];return s.asset&&x?["Сцена "+(i+1)+": "+x.title+"\nАвтор: "+(x.author||"Не зазначено")+"\nЛіцензія: "+x.license+" "+x.licenseURL+"\nПровайдер: "+(x.source||"")+"\nДжерело: "+x.page+"\nЗміни: обрізання кадру, анімація, монтаж; вихідний звук вимкнено. Кадр ілюстративний."]:[]});if(credits.length){sceneCreditURL=URL.createObjectURL(new Blob([credits.join("\n\n")],{type:"text/plain;charset=utf-8"}));$("mediaCredits").href=sceneCreditURL;$("mediaCredits").hidden=false}else{$("mediaCredits").hidden=true;sceneCreditURL=null}
+ if(sceneCreditURL)URL.revokeObjectURL(sceneCreditURL);const credits=mediaScenes.flatMap((s,i)=>{const x=s.choices[s.selected];return s.asset&&x?["Сцена "+(i+1)+": "+x.title+"\nАвтор: "+(x.author||"Не зазначено")+"\nЛіцензія: "+x.license+" "+x.licenseURL+"\nПровайдер: "+(x.source||"")+"\nДжерело: "+x.page+"\nЗміни: обрізання кадру, анімація, монтаж; вихідний звук вимкнено. Кадр ілюстративний; може не показувати описану подію."]:[]});if(credits.length){sceneCreditURL=URL.createObjectURL(new Blob([credits.join("\n\n")],{type:"text/plain;charset=utf-8"}));$("mediaCredits").href=sceneCreditURL;$("mediaCredits").hidden=false}else{$("mediaCredits").hidden=true;sceneCreditURL=null}
  mediaControls();
 }
 async function decodeAsset(blob,kind){
@@ -105,25 +172,25 @@ async function searchProviders(mode,q,progress){
 }
 async function searchScene(s,used,mode,progress=()=>{}){
  if(s.reviewOnly||!s.query){s.note="Графіка · тема потребує перевірки або немає точного запиту";progress("Редакційна перевірка",s.note);return}
- const queries=[...new Set(s.queries||[s.query])].slice(0,3);let reusable=[];
+ const strict=(s.queries||[s.query]).slice(0,s.fallbacks?.length?2:3).map(q=>({q,anchors:s.anchors,contextual:false}));const broad=(s.fallbacks||[]).slice(0,4).map(x=>({...x,contextual:true}));const queries=[...new Map([...strict,...broad].map(x=>[x.q,x])).values()];let reusable=[];s.contextual=false;s.reused=false;
  for(let i=0;i<queries.length&&!cancelled();i++){
-  const q=queries[i];progress("Пошук відповідних "+(mode==="video"?"відео":"кадрів"),"Запит "+(i+1)+"/"+queries.length+" · "+q+" · очікуємо відповіді джерел");
+  const job=queries[i],q=job.q;progress(job.contextual?"Пошук ілюстративних кадрів країни":"Пошук відповідних "+(mode==="video"?"відео":"кадрів"),"Запит "+(i+1)+"/"+queries.length+" · "+q+" · очікуємо відповіді джерел");
   try{
    const d=await searchProviders(mode,q,progress);
-   const relevantItems=(d.items||[]).filter(x=>(mode==="mixed"||x.kind===mode)&&relevant(x,s));const eligible=relevantItems.filter(x=>!used.has(x.page));reusable.push(...relevantItems.filter(x=>used.has(x.page)));
+   const relevantItems=(d.items||[]).filter(x=>(mode==="mixed"||x.kind===mode)&&relevant(x,job));const eligible=relevantItems.filter(x=>!used.has(x.page));reusable.push(...relevantItems.filter(x=>used.has(x.page)).map(x=>({...x,contextual:job.contextual})));
    const checked=(d.status||[]).map(x=>x.name+": "+(x.ok?x.count:"помилка")).join(" · ");s.providers=checked;
    progress("Відбір кадрів за темою","Отримано "+(d.items||[]).length+" · відповідають темі "+eligible.length);
    if(mode==="mixed")eligible.sort((a,b)=>(b.kind==="video")-(a.kind==="video"));
-   if(eligible.length){s.query=q;s.choices=eligible;await pickScene(s,0,progress);if(s.asset){s.note="";return}}
+   if(eligible.length){s.query=q;s.choices=eligible;await pickScene(s,0,progress);if(s.asset){s.contextual=job.contextual;s.note=job.contextual?"Архівні ілюстративні кадри · не обов’язково ця подія":"";return}}
    else s.note="Не знайдено кадрів, що відповідають темі. Можна додати власне відео.";
   }catch{if(!cancelled())s.note="Пошук недоступний · використано графіку"}
  }
- if(!s.asset&&!cancelled()&&reusable.length){const items=[...new Map(reusable.map(x=>[x.page,x])).values()];const prior=mediaScenes.find(c=>c!==s&&c.asset&&items.some(x=>x.page===c.choices[c.selected]?.page));if(prior){const item=prior.choices[prior.selected];progress("Повторне використання відповідного кадру",item.title);try{const blob=await (await fetch(prior.objectURL)).blob();const a=await decodeAsset(blob,item.kind);if(cancelled()){URL.revokeObjectURL(a.url)}else{s.choices=[item,...items.filter(x=>x.page!==item.page)];s.selected=0;s.asset=a.element;s.objectURL=a.url;s.note="Повторний тематичний кадр";s.reused=true;return}}catch{}}}
+ if(!s.asset&&!cancelled()&&reusable.length){const items=[...new Map(reusable.map(x=>[x.page,x])).values()];const prior=mediaScenes.find(c=>c!==s&&c.asset&&items.some(x=>x.page===c.choices[c.selected]?.page));if(prior){const item=prior.choices[prior.selected];progress("Повторне використання відповідного кадру",item.title);try{const blob=await (await fetch(prior.objectURL)).blob();const a=await decodeAsset(blob,item.kind);if(cancelled()){URL.revokeObjectURL(a.url)}else{s.choices=[item,...items.filter(x=>x.page!==item.page)];s.selected=0;s.asset=a.element;s.objectURL=a.url;s.note="Повторний тематичний кадр";s.reused=true;s.contextual=Boolean(items.find(x=>x.page===item.page)?.contextual);return}}catch{}}}
  if(cancelled())s.note="Скасовано";
 }
 function mountStatus(){
- const count=mediaScenes.filter(s=>s.asset).length,n=mediaScenes.length,videos=mediaScenes.filter(s=>s.asset?.tagName==="VIDEO").length;
- task(cancelled()?"Монтаж скасовано":count===0?"Пошук завершено · немає придатних кадрів":count<n?"Пошук завершено · частина кадрів відсутня":"Монтаж підготовлено",cancelled()?null:100,"Відео "+videos+" · фото "+(count-videos)+" · графіка "+(n-count)+" · всього "+n+" кадрів"+(count<n?" · додай відповідні матеріали вручну":""),cancelled()||!count?"error":"done");
+ const count=mediaScenes.filter(s=>s.asset).length,n=mediaScenes.length,videos=mediaScenes.filter(s=>s.asset?.tagName==="VIDEO").length,contextual=mediaScenes.filter(s=>s.asset&&s.contextual).length;
+ task(cancelled()?"Монтаж скасовано":count===0?"Пошук завершено · немає придатних кадрів":count<n?"Пошук завершено · частина кадрів відсутня":"Монтаж підготовлено",cancelled()?null:100,"Відео "+videos+" · фото "+(count-videos)+" · графіка "+(n-count)+" · всього "+n+" кадрів"+(contextual?" · архівних ілюстрацій "+contextual:"")+(count<n?" · додай відповідні матеріали вручну":""),cancelled()||!count?"error":"done");
 }
 $("cancelMedia").onclick=()=>{mediaAbort?.abort();task("Зупинення монтажу",null,"Скасовую активний пошук або завантаження…")};
 $("autoMedia").onclick=async()=>{
@@ -146,7 +213,7 @@ function sceneAt(t){if(!mediaScenes.length)return null;let index=0,prev=0;
 function drawAutoBackdrop(t,w,h,full=false){const info=sceneAt(t);if(!info)return null;const {scene:s,ix,local,duration}=info;const area=full?h:(h>w?h*.51:h*.7);
  if(lastScene!==ix){for(const x of mediaScenes)if(x.asset?.tagName==="VIDEO")x.asset.pause();lastScene=ix;if(running&&s.asset?.tagName==="VIDEO"){s.asset.currentTime=s.reused&&Number.isFinite(s.asset.duration)?Math.min(Math.max(0,s.asset.duration-1),ix*1.7%s.asset.duration):0;s.asset.play().catch(()=>{})}}
  if(running&&s.asset?.tagName==="VIDEO"&&s.asset.paused)s.asset.play().catch(()=>{});
- if(s.asset){const alpha=full?1:ix===0?.85+Math.min(.15,local*.4):Math.min(1,local/.45);const old=mediaScenes[ix-1];if(old?.asset&&alpha<1)cover(old.asset,0,0,w,area);ctx.save();ctx.globalAlpha=alpha;ctx.translate(w/2,area/2);const zoom=full&&s.asset.tagName==="VIDEO"?1:1+Math.min(.14,.10*local/duration);ctx.scale(zoom,zoom);cover(s.asset,-w/2,-area/2,w,area);ctx.restore();if(full)return info;const fade=ctx.createLinearGradient(0,0,0,area);fade.addColorStop(0,"#101216aa");fade.addColorStop(.6,"#10121600");fade.addColorStop(1,"#101216");ctx.fillStyle=fade;ctx.fillRect(0,0,w,area);const item=s.choices[s.selected];ctx.fillStyle="#101216c9";ctx.fillRect(38,88,w-76,48);ctx.fillStyle="#fff";ctx.font="600 15px system-ui";ctx.fillText("ІЛЮСТРАТИВНІ КАДРИ",48,107);ctx.font="500 13px system-ui";const credit=(item?.author||"Wikimedia Commons")+" · "+(item?.license||"");ctx.fillText(credit.slice(0,85),48,126,w-96);}
+ if(s.asset){const alpha=full?1:ix===0?.85+Math.min(.15,local*.4):Math.min(1,local/.45);const old=mediaScenes[ix-1];if(old?.asset&&alpha<1)cover(old.asset,0,0,w,area);ctx.save();ctx.globalAlpha=alpha;ctx.translate(w/2,area/2);const zoom=full&&s.asset.tagName==="VIDEO"?1:1+Math.min(.14,.10*local/duration);ctx.scale(zoom,zoom);cover(s.asset,-w/2,-area/2,w,area);ctx.restore();if(full)return info;const fade=ctx.createLinearGradient(0,0,0,area);fade.addColorStop(0,"#101216aa");fade.addColorStop(.6,"#10121600");fade.addColorStop(1,"#101216");ctx.fillStyle=fade;ctx.fillRect(0,0,w,area);const item=s.choices[s.selected];ctx.fillStyle="#101216c9";ctx.fillRect(38,88,w-76,48);ctx.fillStyle="#fff";ctx.font="600 15px system-ui";ctx.fillText(s.contextual?"АРХІВНІ ІЛЮСТРАТИВНІ КАДРИ":"ІЛЮСТРАТИВНІ КАДРИ",48,107);ctx.font="500 13px system-ui";const credit=(item?.author||"Wikimedia Commons")+" · "+(item?.license||"");ctx.fillText(credit.slice(0,85),48,126,w-96);}
  return info
 }
 function stopAutoPlayback(){for(const s of mediaScenes)if(s.asset?.tagName==="VIDEO")s.asset.pause();lastScene=-1}
