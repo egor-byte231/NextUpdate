@@ -1,0 +1,31 @@
+[Unit]
+Description=Next Update Studio Render Worker
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=nextupdate-render
+WorkingDirectory=/opt/nextupdate-render
+EnvironmentFile=/etc/nextupdate-render.env
+Environment=RENDER_DIR=/var/lib/nextupdate-render
+Environment=RENDER_THREADS=1
+ExecStart=/usr/bin/python3 /opt/nextupdate-render/server.py
+Restart=on-failure
+RestartSec=5
+Nice=10
+CPUWeight=20
+CPUQuota=100%
+MemoryHigh=700M
+MemoryMax=1100M
+TasksMax=80
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
