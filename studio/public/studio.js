@@ -1,10 +1,10 @@
 "use strict";
 const $=id=>document.getElementById(id), canvas=$("canvas"),ctx=canvas.getContext("2d");
 let news=[],selected=null,clips=[],segments=[],total=0,audioCtx,visual=null,visualURL=null,outputURL=null,busy=false,running=false,stopRequested=false,activeSources=[],raf=0,recorder=null,worker=null,workerPending=null,workerSeq=0,sampleSource=null,sampleStop=null,voiceBusy=false;
-let movaReady=false,movaChecking=false,movaController=null;
+let movaReady=false,movaChecking=false,movaController=null,movaCancelling=false;
 const movaURL="http://127.0.0.1:8765";
 const voiceIsMova=()=>$("voice").value==="mykyta";
-const voiceAllowed=()=>voiceIsMova()?movaReady:$("modelTerms").checked;
+const voiceAllowed=()=>voiceIsMova()?(movaReady&&!movaCancelling):$("modelTerms").checked;
 const voiceName=()=>voiceIsMova()?"Микита":$("voice").value;
 const movaHeaders=()=>({Authorization:"Bearer "+$("movaToken").value.trim()});
 const clock=s=>Math.floor(s/60).toString().padStart(2,"0")+":"+Math.floor(s%60).toString().padStart(2,"0");
@@ -23,7 +23,11 @@ function taskError(detail){task("Завдання не завершено",0,det
 function mediaWorking(){return typeof hasAutoMedia==="function"&&typeof mediaBusy!=="undefined"&&mediaBusy}function buttons(){const autoBusy=mediaWorking(),ready=clips.length>0&&!busy&&!running&&!autoBusy;$("speak").disabled=busy||running||autoBusy||!$("script").value.trim()||!voiceAllowed();$("sample").disabled=busy||running||autoBusy||!voiceAllowed();$("cancelVoice").hidden=!voiceBusy;$("play").disabled=!ready;$("render").disabled=!ready||!$("verified").checked||(visual&&!$("rights").checked)||(typeof autoMediaApproved==="function"&&!autoMediaApproved());$("stop").disabled=!running;for(const id of ["title","script","format","voice","quality","speed","modelTerms","media","audio","subs","rights","verified","manual","remove"])$(id).disabled=busy||running||autoBusy||(id==="remove"&&!visual);$("refresh").disabled=busy||running||autoBusy;$("movaPanel").hidden=!voiceIsMova();$("supertonicTerms").hidden=voiceIsMova();$("supertonicHint").hidden=voiceIsMova();$("voiceControls").hidden=voiceIsMova();
 for(const id of ["movaToken","movaCheck"])$(id).disabled=busy||running||autoBusy||movaChecking;
 $("movaCheck").disabled||=!$("movaToken").value.trim();
-$("voice").disabled||=movaChecking;
+$("voice").disabled||=movaChecking||movaCancelling;
+$("movaToken").disabled||=movaCancelling;
+$("movaCheck").disabled||=movaCancelling;
+$("movaCancel").disabled=movaChecking||movaCancelling||running||!$("movaToken").value.trim();
+$("cancelVoice").disabled=movaCancelling;
 if(typeof mediaControls==="function")mediaControls()}
 function resetOutput(){if(outputURL)URL.revokeObjectURL(outputURL);outputURL=null;$("download").hidden=true}
 function resetAudio(){clips=[];segments=[];total=0;$("duration").textContent="—";$("progress").value=0;$("clock").textContent="00:00";resetOutput();state("Чернетка");draw(0);buttons()}
@@ -74,6 +78,21 @@ $("movaCheck").onclick=async()=>{
  }catch(e){$("movaStatus").textContent=e.name==="AbortError"||e instanceof TypeError?"Запусти міст у Termux і дозволь Chrome доступ до локальної мережі для Studio.":e.message}
  finally{clearTimeout(timeout);movaChecking=false;buttons()}
 };
+async function cancelMova(){
+ if(movaCancelling)return;
+ movaCancelling=true;movaController?.abort();buttons();
+ $("movaStatus").textContent="Зупиняю локальне завдання…";
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+ try{
+  const r=await fetch(movaURL+"/cancel",{method:"POST",headers:movaHeaders(),signal:c.signal,credentials:"omit",mode:"cors"});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok||typeof d.cancelled!=="boolean")throw Error("Не вдалося зупинити модель. Онови сервер у Termux або натисни там Ctrl+C.");
+  $("movaStatus").textContent=d.state==="cancelling"?"Зупинення ще триває. Перевір стан у Termux.":d.cancelled?"Завдання скасовано. Модель буде завантажена заново з кешу.":"Немає активного завдання.";
+  say($("movaStatus").textContent);if(d.state==="idle")task("Завдання зупинено",0,$("movaStatus").textContent,"error");
+ }catch(e){$("movaStatus").textContent=e.name==="AbortError"||e instanceof TypeError?"Не вдалося підтвердити зупинку. Натисни Ctrl+C у Termux.":e.message;say($("movaStatus").textContent)}
+ finally{clearTimeout(t);movaCancelling=false;buttons()}
+}
+$("movaCancel").onclick=cancelMova;
 async function synthesizeMova(parts){
  const ac=await context(),out=[],controller=new AbortController();movaController=controller;
  try{
@@ -88,7 +107,7 @@ async function synthesizeMova(parts){
      const r=await fetch(movaURL+"/health",{headers:movaHeaders(),signal:c.signal,credentials:"omit",mode:"cors",cache:"no-store"});
      if(!r.ok)throw Error("health");
      const d=await r.json();if(!waiting)return;
-     phase=({loading:"Завантаження й підготовка моделі",generating:"Синтез голосу",ready:"Очікування аудіо",idle:"Підготовка запиту"})[d.state]||"Очікування";
+     phase=({loading:"Завантаження й підготовка моделі",generating:"Синтез голосу",ready:"Очікування аудіо",idle:"Підготовка запиту",cancelling:"Зупинення моделі"})[d.state]||"Очікування";
     }catch{if(waiting)phase="Очікування відповіді Termux"}finally{clearTimeout(t);polling=false;updateProgress()}
    };
    say(fragment);updateProgress();
@@ -119,7 +138,7 @@ function synthesize(parts){
 function toBuffers(ac,result){
  return result.clips.map(c=>{const b=ac.createBuffer(1,c.samples.length,c.sampleRate);b.copyToChannel(c.samples,0);return b});
 }
-$("cancelVoice").onclick=()=>{movaController?.abort();stopWorker();if(sampleSource){try{sampleSource.stop()}catch{}sampleSource=null}if(sampleStop){sampleStop();sampleStop=null}};
+$("cancelVoice").onclick=()=>{if(voiceIsMova()&&movaController)void cancelMova();else stopWorker();if(sampleSource){try{sampleSource.stop()}catch{}sampleSource=null}if(sampleStop){sampleStop();sampleStop=null}};
 $("sample").onclick=async()=>{
  if(busy||running||!voiceAllowed())return;
  busy=true;voiceBusy=true;buttons();say("Завантажую модель для прослуховування…");task("Підготовка голосу",null,"Підключення локальної моделі…");
