@@ -41,7 +41,7 @@ function historyDownload(blob,name){
  if(!blob?.size)throw Error("Файл порожній. Створи його заново.");
  const a=nativeDownloadLink({blob,name},"Завантажити");a.style.display="none";document.body.append(a);a.click();a.remove();
 }
-function historyRerenderLinks(){for(const url of historyLinks)releaseDownloadURL(url);historyLinks=[];const target=$("currentDownloads");target.replaceChildren();for(const kind of ["audio","silent","voiced"]){const f=historyOutputs[kind];if(!f?.blob?.size)continue;target.append(nativeDownloadLink(f,"↓ "+historyNames[kind]+" · "+(f.blob.size/1048576).toFixed(1)+" МБ · готовий файл","",historyLinks))}}
+function historyRerenderLinks(){for(const url of historyLinks)releaseDownloadURL(url);historyLinks=[];const target=$("currentDownloads");target.replaceChildren();for(const kind of ["audio","silent","voiced"]){const f=historyOutputs[kind];if(!f?.blob?.size)continue;target.append(nativeDownloadLink(f,"↓ "+historyNames[kind]+" · "+(f.blob.size/1048576).toFixed(1)+" МБ"+((kind==="silent"||kind==="voiced")&&f.exportVersion!==2?" · старий запис":" · готовий файл"),"",historyLinks))}}
 function historyNewProject(){if(historyRestoring)return;historyId=null;historyOutputs=Object.create(null);historyAudio=null;historyRerenderLinks()}
 function historyInvalidateOutput(){if(historyRestoring)return;if(historyOutputs.silent||historyOutputs.voiced){historyId=null;delete historyOutputs.silent;delete historyOutputs.voiced;historyRerenderLinks()}}
 function historyResetAudio(){if(historyRestoring)return;historyAudio=null;delete historyOutputs.audio;historyRerenderLinks()}
@@ -65,7 +65,7 @@ function historySaveCurrentImpl(extraKind=null,extraFile=null){
  const project={id,title,script:$("script").value,updatedAt:Date.now(),format:$("format").value,style:$("videoStyle").value,quality:$("exportQuality").value,mode:$("mediaMode").value,subs:$("subs").checked,verified:$("verified").checked,rights:$("rights").checked,review:$("mediaReview").checked,segments:[...segments],durations:audio?.durations||[],duration:timelineDuration(),voice:voiceName(),voiceId:$("voice").value,sceneCount:sceneData.length};
  const fileList=[...(audio?[["audio",audio]]:[]),...(credits?[["credits",credits]]:[]),...(extraKind&&extraFile?[[extraKind,extraFile]]:[])];
  const snapshot=Promise.all([mediaSnapshot,visualSnapshot]);snapshot.catch(()=>{});
- const work=async()=>{try{const [scenes,ownVisual]=await snapshot;const db=await historyOpen(),existing=await historyGet("projects",id),available={...(existing?.available||{})};for(const [kind,f] of fileList)available[kind]={name:f.name,size:f.blob.size,quality:f.quality||null};const tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").put({...project,createdAt:existing?.createdAt||project.updatedAt,scenes,ownVisual:ownVisual?.blob?ownVisual:null,available});for(const [kind,f] of fileList)tx.objectStore("files").put({key:id+":"+kind,project:id,kind,...f});await done;const missing=scenes.filter(s=>s.missing).length+(ownVisual?.missing?1:0);historyMessage(missing?"Готові файли збережено. Не вдалося зберегти "+missing+" вихідних кадрів.":"Збережено в історії на цьому пристрої.");return true}catch(e){historyMessage("Не вдалося зберегти історію: "+(e?.name==="QuotaExceededError"?"бракує місця в браузері":e.message||"сховище недоступне")+". Завантаж готові файли.");return false}};
+ const work=async()=>{try{const [scenes,ownVisual]=await snapshot;const db=await historyOpen(),existing=await historyGet("projects",id),available={...(existing?.available||{})};for(const [kind,f] of fileList)available[kind]={name:f.name,size:f.blob.size,quality:f.quality||null,verifiedDuration:f.verifiedDuration||null,exportVersion:f.exportVersion||null};const tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").put({...project,createdAt:existing?.createdAt||project.updatedAt,scenes,ownVisual:ownVisual?.blob?ownVisual:null,available});for(const [kind,f] of fileList)tx.objectStore("files").put({key:id+":"+kind,project:id,kind,...f});await done;const missing=scenes.filter(s=>s.missing).length+(ownVisual?.missing?1:0);historyMessage(missing?"Готові файли збережено. Не вдалося зберегти "+missing+" вихідних кадрів.":"Збережено в історії на цьому пристрої.");return true}catch(e){historyMessage("Не вдалося зберегти історію: "+(e?.name==="QuotaExceededError"?"бракує місця в браузері":e.message||"сховище недоступне")+". Завантаж готові файли.");return false}};
  const result=historyQueue.then(work,work);historyQueue=result;return result;
 }
 async function historyRestore(id){
@@ -88,7 +88,7 @@ async function historyRender(){
  for(const kind of ["voiced","silent","audio","credits"]){
   const label="↓ "+historyNames[kind]+(kind==="voiced"||kind==="silent"?" · "+(p.available?.[kind]?.quality||""):"");
   if(p.available?.[kind]){const f=await historyGet("files",p.id+":"+kind).catch(()=>null);if(version!==historyRenderVersion)return;
-   if(f?.blob?.size)actions.append(nativeDownloadLink(f,label,"history-download",historyViewLinks));
+   if(f?.blob?.size){const old=(kind==="silent"||kind==="voiced")&&f.exportVersion!==2;actions.append(nativeDownloadLink(f,label+(old?" · старий запис":""),"history-download",historyViewLinks));if(old)actions.append(historyButton("Перезаписати "+historyNames[kind],()=>historyRestore(p.id)))}
    else if(kind!=="credits")actions.append(historyButton("Створити заново · "+historyNames[kind],()=>historyRestore(p.id)));
   }else if(kind!=="credits")actions.append(historyButton("Відкрити для створення · "+historyNames[kind],()=>historyRestore(p.id)))
  }
@@ -105,13 +105,13 @@ function updateHistoryControls(){
 async function requestExport(kind){
  if(busy||running||mediaWorking())return;
  if(kind==="audio"){if(!clips.length)return;try{const f=currentAudioFile();historyDownload(f.blob,f.name);void historySaveCurrent("audio",f)}catch(e){historyMessage(e.message)}return}
- const existing=historyOutputs[kind];if(existing?.blob?.size&&existing.quality===$("exportQuality").value+"p"){historyDownload(existing.blob,existing.name);return}
+ const existing=historyOutputs[kind];if(existing?.blob?.size&&existing.exportVersion===2&&existing.quality===$("exportQuality").value+"p"){historyDownload(existing.blob,existing.name);return}
  const checks=[];
  if(!$("verified").checked)checks.push("• Факти сценарію перевірено.");
  if(visual&&!$("rights").checked)checks.push("• Є право використовувати завантажене медіа.");
  if(hasAutoMedia()&&!$("mediaReview").checked)checks.push("• Автоматично підібрані кадри перевірено, їхні ліцензії та авторство враховано.");
  if(checks.length){if(!confirm("Підтверди перед експортом:\n"+checks.join("\n"))){historyMessage("Експорт скасовано. Перевір матеріали й повтори.");return}$("verified").checked=true;if(visual)$("rights").checked=true;if(hasAutoMedia())$("mediaReview").checked=true;buttons()}
- void historySaveCurrent();
+ busy=true;buttons();task("Підготовка запису",0,"Зберігаю монтаж перед записом…");try{await historySaveCurrent()}finally{busy=false;buttons()}
  await run(true,kind==="voiced");
 }
 $("editorTab").onclick=()=>showStudioTab(false);$("historyTab").onclick=()=>showStudioTab(true);$("historyRefresh").onclick=historyRender;
