@@ -4,6 +4,12 @@ const plain=(v,n=250)=>String(v||"").replace(/<[^>]*>/g," ").replace(/&(?:amp|nb
 function httpsURL(v){try{const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port?u:null}catch{return null}}
 function validURL(v,host){const u=httpsURL(v);return u?.hostname===host?u.href:null}
 function fileURL(v){const u=httpsURL(v);if(!u)return null;const h=u.hostname,p=u.pathname;
+ if(h==="images-assets.nasa.gov"&&/^\/(image|video)\/[\w.-]+\/.+\.(mp4|jpe?g|png)$/i.test(p))return u.href;
+ if(h==="www.artic.edu"&&/^\/iiif\/2\/[-\da-f]+\/full\/843,\/0\/default\.jpg$/i.test(p))return u.href;
+ if(h==="openaccess-cdn.clevelandart.org"&&/\.(jpe?g|png)$/i.test(p))return u.href;
+ if(h==="images.metmuseum.org"&&p.startsWith("/CRDImages/")&&/\.jpe?g$/i.test(p))return u.href;
+ if(h==="inaturalist-open-data.s3.amazonaws.com"&&/^\/photos\/\d+\/(large|original)\.(jpe?g|png)$/i.test(p))return u.href;
+ if(peerHosts.includes(h)&&/^\/(?:static\/(?:webseed|videos)|download\/videos)\/.+\.mp4$/i.test(p))return u.href;
  if(h==="upload.wikimedia.org"&&p.startsWith("/wikipedia/commons/"))return u.href;
  if((h==="live.staticflickr.com"||/^farm\d+\.staticflickr\.com$/.test(h))&&/\.(jpe?g|png)$/i.test(p))return u.href;
  if(h==="ids.si.edu"&&p==="/ids/deliveryService")return u.href;
@@ -11,8 +17,10 @@ function fileURL(v){const u=httpsURL(v);if(!u)return null;const h=u.hostname,p=u
  if(h==="videos.pexels.com"&&p.endsWith(".mp4"))return u.href;
  if(h==="cdn.pixabay.com"&&(/^\/video\/.*\.mp4$/i.test(p)||/^\/photo\/.*\.(jpe?g|png|webp)$/i.test(p)))return u.href;
  if(h==="storage.coverr.co"&&/^\/videos\/[\w-]+(?:\/(?:preview|download))?$/.test(p))return u.href;
- if(h==="archive.org"&&/^\/download\/[\w.-]+\/.+\.(mp4|webm)$/i.test(p))return u.href;
- if(/^ia\d+\.(?:us\.)?archive\.org$/.test(h)&&/^\/\d+\/items\/[\w.-]+\/.+\.(mp4|webm)$/i.test(p))return u.href;
+ if(h==="archive.org"&&/^\/download\/[\w.-]+\/.+\.(mp4|webm|jpe?g|png)$/i.test(p))return u.href;
+ if(/^ia\d+\.(?:us\.)?archive\.org$/.test(h)&&/^\/\d+\/items\/[\w.-]+\/.+\.(mp4|webm|jpe?g|png)$/i.test(p))return u.href;
+ if(h==="tile.loc.gov"&&p.startsWith("/storage-services/")&&/\.(jpe?g|png)$/i.test(p))return u.href;
+ if(h==="cdn.loc.gov"&&p.startsWith("/service/")&&/\.(jpe?g|png)$/i.test(p))return u.href;
  if(["tile.loc.gov","stream-media.loc.gov","media.europeana.eu"].includes(h)&&/\.(mp4|webm)$/i.test(p))return u.href;
  return null;
 }
@@ -111,23 +119,23 @@ async function coverr(q,key){
   return url?[{id:"coverr-"+x.id,kind:"video",title,author:"Coverr",url,page,source:"Coverr",searchText:plain((x.description||"")+" "+(x.tags||[]).join(" "),400),...stockLicense("Coverr License","https://coverr.co/license"),width:x.max_width||0,height:x.max_height||0,score:112-index*3}]:[];
  });
 }
-async function archive(q,origin){
- return cached("internet-archive",q,origin,async()=>{
+async function archive(q,origin,kind="video"){
+ return cached("internet-archive-"+kind,q,origin,async()=>{
  const terms=q.replace(/[^\p{L}\p{N} '-]/gu," ").trim().split(/\s+/).filter(Boolean).map(t=>'"'+t+'"').join(" AND ");
  if(!terms)return [];
- const search=params({q:"("+terms+") AND mediatype:movies AND licenseurl:*",rows:"8",output:"json"});
+ const search=params({q:"("+terms+") AND mediatype:"+(kind==="video"?"movies":"image")+" AND licenseurl:*",rows:"8",output:"json"});
  search.append("fl[]","identifier");search.append("fl[]","title");search.append("fl[]","licenseurl");
  const d=await request("https://archive.org/advancedsearch.php?"+search);
  const candidates=(d.response?.docs||[]).filter(x=>/^[\w.-]+$/.test(x.identifier||"")&&!unsafe.test(flatText(x.title))).slice(0,3);
  const out=await Promise.allSettled(candidates.map(async(x,index)=>{
   const info=await request("https://archive.org/metadata/"+encodeURIComponent(x.identifier)),m=info.metadata||{},title=flatText(m.title||x.title),author=flatText(m.creator||m.uploader);
-  if(m.mediatype!=="movies"||String(m["access-restricted-item"])==="true")return null;
+  if(m.mediatype!==(kind==="video"?"movies":"image")||String(m["access-restricted-item"])==="true")return null;
   if(!title||unsafe.test(title)||unsafe.test(flatText(m.description))||unsafe.test(flatText(m.subject)))return null;
   const lic=safeLicense("",first(m.licenseurl),author);if(!lic)return null;
-  const f=(info.files||[]).filter(f=>!f.private&&/\.(mp4|webm)$/i.test(f.name||"")&&Number(f.size)>0&&Number(f.size)<=MAX_VIDEO).sort((a,b)=>Number(b.size)-Number(a.size))[0];
+  const f=(info.files||[]).filter(f=>!f.private&&(kind==="video"?/\.(mp4|webm)$/i:/\.(jpe?g|png)$/i).test(f.name||"")&&Number(f.size)>0&&Number(f.size)<=(kind==="video"?MAX_VIDEO:16*1024*1024)).sort((a,b)=>Number(b.size)-Number(a.size))[0];
   if(!f)return null;
   const url=fileURL("https://archive.org/download/"+encodeURIComponent(x.identifier)+"/"+encodeURIComponent(f.name));
-  return url?{id:"archive-"+x.identifier,kind:"video",title,author,url,page:"https://archive.org/details/"+encodeURIComponent(x.identifier),source:"Internet Archive",searchText:flatText(m.subject)+" "+flatText(m.description),...lic,width:Number(f.width)||0,height:Number(f.height)||0,score:82-index*3}:null;
+  return url?{id:"archive-"+x.identifier,kind,title,author,url,page:"https://archive.org/details/"+encodeURIComponent(x.identifier),source:"Internet Archive",searchText:flatText(m.subject)+" "+flatText(m.description),...lic,width:Number(f.width)||0,height:Number(f.height)||0,score:82-index*3}:null;
  }));
  return out.flatMap(x=>x.status==="fulfilled"&&x.value?[x.value]:[]);
  });
@@ -151,9 +159,9 @@ async function locRequest(url){
  const now=Date.now();locRequests=locRequests.filter(t=>now-t<60000);if(locRequests.length>=16)throw Error("Library rate limit");
  locRequests.push(now);return request(url);
 }
-async function libraryOfCongress(q,origin){
- return cached("library-of-congress",q,origin,async()=>{
- const d=await locRequest("https://www.loc.gov/film-and-videos/?"+params({q,fo:"json",c:"5",fa:"online-format:video"}));
+async function libraryOfCongress(q,origin,kind="video"){
+ return cached("library-of-congress-"+kind,q,origin,async()=>{
+ const d=await locRequest("https://www.loc.gov/"+(kind==="video"?"film-and-videos":"photos")+"/?"+params({q,fo:"json",c:"5",...(kind==="video"?{fa:"online-format:video"}:{})}));
  const candidates=(d.results||[]).filter(x=>!unsafe.test(flatText(x.title))).slice(0,1);
  const out=await Promise.allSettled(candidates.map(async(x,index)=>{
   const page=videoPage(String(x.id||x.url||"").replace(/^http:\/\//,"https://"),["www.loc.gov","loc.gov"]);
@@ -162,8 +170,8 @@ async function libraryOfCongress(q,origin){
   const rights=flatText(m.rights_advisory||m.rights||item.rights);
   const lic=safeLicense("",rights,author)||(/^(?:this (?:item|film|work) is in the public domain|public domain)[.! ]*$/i.test(rights)?stockLicense("Public domain (catalogue)","https://www.loc.gov/legal/security-copyright-and-privacy/understanding-copyright/"):null);
   if(!lic||!title||unsafe.test(title)||unsafe.test(flatText(m.description)))return null;
-  const files=(item.resources||[]).flatMap(r=>(r.files||[]).flat(Infinity)).filter(f=>f&&typeof f==="object"&&fileURL(f.url)&&/\.(mp4|webm)(?:[?#]|$)/i.test(f.url)&&(!f.size||Number(f.size)<=MAX_VIDEO));
-  const f=files[0];return f?{id:"loc-"+page,kind:"video",title,author,url:f.url,page,source:"Library of Congress",searchText:flatText(m.description)+" "+flatText(m.subject),...lic,width:f.width||0,height:f.height||0,score:75-index*3}:null;
+  const files=(item.resources||[]).flatMap(r=>(r.files||[]).flat(Infinity)).filter(f=>f&&typeof f==="object"&&fileURL(f.url)&&(kind==="video"?/\.(mp4|webm)(?:[?#]|$)/i:/\.(jpe?g|png)(?:[?#]|$)/i).test(f.url)&&(!f.size||Number(f.size)<=(kind==="video"?MAX_VIDEO:16*1024*1024)));
+  const f=files[0];return f?{id:"loc-"+page,kind,title,author,url:f.url,page,source:"Library of Congress",searchText:flatText(m.description)+" "+flatText(m.subject),...lic,width:f.width||0,height:f.height||0,score:75-index*3}:null;
  }));
  return out.flatMap(x=>x.status==="fulfilled"&&x.value?[x.value]:[]);
  });
@@ -179,17 +187,55 @@ async function asset(v){
  const expected=Number(r.headers.get("content-length"));return new Response(body,{headers:{"Content-Type":type,"Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...(expected>0?{"X-Media-Bytes":String(expected)}:{})}});
  }catch{return new Response("Asset unavailable",{status:502})}
 }
+const cc0=stockLicense("CC0 1.0","https://creativecommons.org/publicdomain/zero/1.0/");
+const peerHosts=["framatube.org","video.blender.org","tilvids.com","peertube.tv"];
+async function wikidata(q,kind){
+ const simplified=q.replace(/\b(speech|interview|press conference|address|celebration|footage|video|photo)\b/gi,"").trim()||q;
+ const d=await request("https://www.wikidata.org/w/api.php?"+params({action:"wbsearchentities",format:"json",language:/[а-яіїє]/i.test(q)?"uk":"en",search:simplified,limit:"3"}));
+ const ids=(d.search||[]).map(x=>x.id).filter(x=>/^Q\d+$/.test(x)).slice(0,2);if(!ids.length)return [];
+ const e=await request("https://www.wikidata.org/w/api.php?"+params({action:"wbgetentities",format:"json",ids:ids.join("|"),props:"claims|labels",languages:"en|uk"}));
+ const entities=Object.values(e.entities||{}),claim=(x,p)=>(x.claims?.[p]||[]).map(c=>c.mainsnak?.datavalue?.value).filter(v=>typeof v==="string");
+ const names=entities.flatMap(x=>claim(x,kind==="video"?"P10":"P18")).slice(0,8);
+ const base=kind==="video"?{action:"query",format:"json",formatversion:"2",prop:"videoinfo",viprop:"url|mime|size|extmetadata|derivatives"}:{...commonsBase,iiurlwidth:"1280"};
+ let items=names.length?commonsItems(await request(commonsAPI+params({...base,titles:names.map(n=>"File:"+n).join("|")})),kind,"Wikidata / Commons"):[];
+ const category=entities[0]&&claim(entities[0],"P373")[0];
+ if(category&&!unsafe.test(category)){const more=await request(commonsAPI+params({...base,generator:"categorymembers",gcmtitle:"Category:"+category,gcmnamespace:"6",gcmtype:"file",gcmlimit:"25"}));items.push(...commonsItems(more,kind,"Wikidata / Commons category"))}
+ return items;
+}
+async function nasa(q,kind){
+ const d=await request("https://images-api.nasa.gov/search?"+params({q,media_type:kind,page_size:"12"}));
+ const rows=(d.collection?.items||[]).filter(x=>{const m=x.data?.[0]||{},credit=[m.photographer,m.secondary_creator].filter(Boolean).join(" ");return /^[\w.-]+$/.test(m.nasa_id||"")&&/NASA/i.test(credit)&&!/(?:copyright|third.party|Getty|Reuters|AFP|ESA|SpaceX|AP Photo|courtesy of)/i.test([m.description,credit].join(" "))&&!unsafe.test([m.title,m.description].join(" "))}).slice(0,4);
+ const out=await Promise.allSettled(rows.map(async(x,i)=>{const m=x.data[0],d=await request("https://images-api.nasa.gov/asset/"+encodeURIComponent(m.nasa_id));const files=(d.collection?.items||[]).map(f=>String(f.href||"").replace(/^http:/,"https:")).filter(fileURL).filter(u=>kind==="video"?/\.(mp4)$/i.test(u):/\.(jpe?g|png)$/i.test(u));const url=files.find(u=>/~medium\./i.test(u))||files.find(u=>/~small\./i.test(u))||files[0];return url?{id:"nasa-"+m.nasa_id,kind,title:plain(m.title,160),author:plain(m.photographer||m.secondary_creator,160),url,page:"https://images.nasa.gov/details/"+encodeURIComponent(m.nasa_id),source:"NASA",searchText:plain(m.description,400),...stockLicense("NASA editorial guidelines","https://www.nasa.gov/nasa-brand-center/images-and-media/"),score:90-i}:null}));
+ return out.flatMap(x=>x.status==="fulfilled"&&x.value?[x.value]:[]);
+}
+async function peerTube(q,host){
+ const root="https://"+host, d=await request(root+"/api/v1/search/videos?"+params({search:q,count:"12",nsfw:"false",searchTarget:"local"}));
+ const candidates=(d.data||[]).filter(x=>x.isLocal===true&&x.licence?.id===1&&!x.nsfw&&x.privacy?.id===1&&/^[-\da-f]{36}$/i.test(x.uuid)&&!unsafe.test([x.name,x.description].join(" "))).slice(0,2);
+ const out=await Promise.allSettled(candidates.map(async(x,i)=>{const v=await request(root+"/api/v1/videos/"+x.uuid);if(v.licence?.id!==1||v.nsfw||v.downloadEnabled!==true||v.privacy?.id!==1||unsafe.test([v.name,v.description].join(" ")))return null;const f=[...(v.files||[]),...(v.streamingPlaylists||[]).flatMap(p=>p.files||[])].filter(f=>f.size>0&&f.size<=MAX_VIDEO&&f.resolution?.id>=360&&f.resolution?.id<=1080&&fileURL(f.fileDownloadUrl||f.fileUrl)&&new URL(f.fileDownloadUrl||f.fileUrl).hostname===host).sort((a,b)=>a.size-b.size)[0];const author=plain(v.account?.displayName||v.channel?.displayName,160);return f&&author?{id:"peer-"+x.uuid,kind:"video",title:plain(v.name,160),author,url:f.fileDownloadUrl||f.fileUrl,page:root+"/w/"+x.uuid,source:"PeerTube · "+host,searchText:plain(v.description,400),...stockLicense("CC BY (PeerTube)","https://creativecommons.org/licenses/by/4.0/"),score:67-i}:null}));
+ return out.flatMap(x=>x.status==="fulfilled"&&x.value?[x.value]:[]);
+}
+async function chicago(q){const d=await request("https://api.artic.edu/api/v1/artworks/search?"+params({q,limit:"10","query[term][is_public_domain]":"true",fields:"id,title,artist_title,image_id,is_public_domain,description"}));return (d.data||[]).flatMap(x=>{if(x.is_public_domain!==true||!/^[-\da-f]+$/i.test(x.image_id||"")||unsafe.test([x.title,x.description].join(" ")))return [];return [{id:"artic-"+x.id,kind:"image",title:plain(x.title,160),author:plain(x.artist_title,160)||"Art Institute of Chicago",url:"https://www.artic.edu/iiif/2/"+x.image_id+"/full/843,/0/default.jpg",page:"https://www.artic.edu/artworks/"+x.id,source:"Art Institute of Chicago",searchText:plain(x.description,400),...cc0,score:61}]})}
+async function cleveland(q){const d=await request("https://openaccess-api.clevelandart.org/api/artworks/?"+params({q,cc0:"1",has_image:"1",limit:"10"}));return (d.data||[]).flatMap(x=>{const url=fileURL(x.images?.web?.url);if(!url||x.share_license_status!=="CC0"||unsafe.test([x.title,x.description].join(" ")))return [];return [{id:"cma-"+x.id,kind:"image",title:plain(x.title,160),author:plain((x.creators||[]).map(c=>c.description).join(", "),160)||"Cleveland Museum of Art",url,page:"https://www.clevelandart.org/art/"+encodeURIComponent(x.accession_number),source:"Cleveland Museum of Art",searchText:plain(x.description,400),...cc0,score:60}]})}
+async function met(q){const d=await request("https://collectionapi.metmuseum.org/public/collection/v1.1/search?"+params({q,hasImages:"true",isPublicDomain:"true",limit:"8"}));const ids=(d.objectIDs||[]).filter(Number.isInteger).slice(0,3);const out=await Promise.allSettled(ids.map(async id=>{const x=await request("https://collectionapi.metmuseum.org/public/collection/v1/objects/"+id),url=fileURL(x.primaryImageSmall);return x.isPublicDomain===true&&url&&!unsafe.test([x.title,x.artistDisplayName].join(" "))?{id:"met-"+id,kind:"image",title:plain(x.title,160),author:plain(x.artistDisplayName,160)||"The Met",url,page:"https://www.metmuseum.org/art/collection/search/"+id,source:"The Met",searchText:plain([x.culture,x.objectName,x.artistDisplayName].join(" "),400),...cc0,score:59}:null}));return out.flatMap(x=>x.status==="fulfilled"&&x.value?[x.value]:[])}
+async function inaturalist(q){const d=await request("https://api.inaturalist.org/v1/observations?"+params({q,quality_grade:"research",photo_license:"cc0,cc-by",per_page:"10"}));return (d.results||[]).flatMap(x=>{const title=plain([x.taxon?.preferred_common_name,x.taxon?.name].filter(Boolean).join(" · "),160);return (x.photos||[]).slice(0,1).flatMap(p=>{const author=plain(p.attribution,160),url=fileURL(String(p.url||"").replace(/\/square\./,"/large.")),lic=p.license_code==="cc0"?cc0:p.license_code==="cc-by"&&author?stockLicense("CC BY","https://creativecommons.org/licenses/by/4.0/"):null;return url&&lic&&title&&!unsafe.test(title)?[{id:"inat-"+p.id,kind:"image",title,author,url,page:"https://www.inaturalist.org/observations/"+x.id,source:"iNaturalist",searchText:plain(x.taxon?.name,200),...lic,score:58}]:[]})})}
+
 export async function onRequestGet({request:incoming,env={}}){
  const incomingURL=new URL(incoming.url),p=incomingURL.searchParams,origin=incomingURL.origin;
- if(p.has("providers"))return Response.json({providers:[{name:"Wikimedia Commons",enabled:true},{name:"Openverse",enabled:true},{name:"Wikipedia",enabled:true},{name:"Internet Archive",enabled:true},{name:"Library of Congress",enabled:true},{name:"Pixabay",enabled:Boolean(env.PIXABAY_API_KEY)},{name:"Coverr",enabled:Boolean(env.COVERR_API_KEY)},{name:"Europeana",enabled:Boolean(env.EUROPEANA_API_KEY)},{name:"Pexels",enabled:Boolean(env.PEXELS_API_KEY)}]});
+ if(p.has("providers"))return Response.json({providers:[{name:"Wikimedia Commons",enabled:true},{name:"Openverse",enabled:true},{name:"Wikipedia",enabled:true},{name:"Wikidata / Commons",enabled:true},{name:"NASA",enabled:true},{name:"Art Institute of Chicago",enabled:true},{name:"Cleveland Museum of Art",enabled:true},{name:"The Met",enabled:true},{name:"iNaturalist",enabled:true},...peerHosts.map(h=>({name:"PeerTube · "+h,enabled:true})),{name:"Internet Archive",enabled:true},{name:"Library of Congress",enabled:true},{name:"Pixabay",enabled:Boolean(env.PIXABAY_API_KEY)},{name:"Coverr",enabled:Boolean(env.COVERR_API_KEY)},{name:"Europeana",enabled:Boolean(env.EUROPEANA_API_KEY)},{name:"Pexels",enabled:Boolean(env.PEXELS_API_KEY)}]});
  if(p.has("asset"))return asset(p.get("asset"));
  const q=plain(p.get("q"),100),mode=p.get("mode")||"mixed";
  if(!["image","video","mixed"].includes(mode))return Response.json({items:[],message:"Невідомий режим."},{status:400});
  if(q.length<3||unsafe.test(q))return Response.json({items:[],message:"Тема потребує окремої редакційної перевірки."});
  const jobs=[];
+ const science=/space|nasa|satellite|earth|moon|mars|astronom|planet|climate|weather|hurricane|storm|science|космос|супутник|планет|місяц|погод|клімат/i.test(q);
+ const culture=/museum|artwork|art |painting|history|historical|architecture|ancient|sculpture|музе|мистец|істор|архітектур|картин/i.test(q);
+ const nature=/animal|bird|plant|wildlife|nature|forest|species|biodiversity|тварин|птах|рослин|природ|ліс/i.test(q);
+
  const add=(name,promise)=>jobs.push({name,promise});
  if(mode!=="video"){add("Wikimedia фото",commons(q,"image"));add("Openverse (Flickr / Smithsonian / Commons)",openverse(q));add("Flickr / Openverse",openverse(q,"flickr"));if(env.PEXELS_API_KEY)add("Pexels фото",pexels(q,"image",env.PEXELS_API_KEY));}
  if(mode!=="image"){add("Wikimedia відео",commons(q,"video"));add("Internet Archive",archive(q,origin));add("Library of Congress",libraryOfCongress(q,origin));if(env.PEXELS_API_KEY)add("Pexels відео",pexels(q,"video",env.PEXELS_API_KEY));if(env.COVERR_API_KEY)add("Coverr",coverr(q,env.COVERR_API_KEY));if(env.PIXABAY_API_KEY)add("Pixabay відео",pixabay(q,"video",env.PIXABAY_API_KEY,origin));if(env.EUROPEANA_API_KEY)add("Europeana",europeana(q,env.EUROPEANA_API_KEY,origin));}
+ if(mode!=="video"){add("Wikidata фото",wikidata(q,"image"));add("Internet Archive фото",archive(q,origin,"image"));add("Library of Congress фото",libraryOfCongress(q,origin,"image"));if(science)add("NASA фото",nasa(q,"image"));if(culture){add("Art Institute of Chicago",chicago(q));add("Cleveland Museum of Art",cleveland(q));add("The Met",met(q))}if(nature)add("iNaturalist",inaturalist(q))}
+ if(mode!=="image"){add("Wikidata відео",wikidata(q,"video"));if(science)add("NASA відео",nasa(q,"video"));for(const h of peerHosts)add("PeerTube · "+h,cached("peertube-"+h,q,origin,()=>peerTube(q,h),{ttl:3600}))}
  if(mode!=="video"&&env.PIXABAY_API_KEY)add("Pixabay фото",pixabay(q,"image",env.PIXABAY_API_KEY,origin));
  async function finishSearch(report=()=>{}){
  report({type:"start",sources:jobs.map(x=>x.name)});
@@ -202,8 +248,8 @@ export async function onRequestGet({request:incoming,env={}}){
  const seen=new Set();items=items.sort((a,b)=>b.score-a.score).filter(x=>{const u=x.kind+":"+(x.source==="Coverr"?x.id:x.page);if(seen.has(u))return false;seen.add(u);return true});
  // Preserve both types for mixed selection.
  function varied(list,max){const groups=new Map();for(const x of list){if(!groups.has(x.source))groups.set(x.source,[]);groups.get(x.source).push(x)}const out=[];while(out.length<max&&[...groups.values()].some(g=>g.length)){for(const g of groups.values())if(g.length&&out.length<max)out.push(g.shift())}return out}
- if(mode==="mixed")items=[...varied(items.filter(x=>x.kind==="image"),10),...varied(items.filter(x=>x.kind==="video"),14)];
- else items=varied(items,16);
+ if(mode==="mixed")items=[...varied(items.filter(x=>x.kind==="image"),24),...varied(items.filter(x=>x.kind==="video"),32)];
+ else items=varied(items,48);
  return {items,status,partial:status.some(x=>!x.ok),message:items.length?"":status.every(x=>!x.ok)?"Усі джерела тимчасово недоступні.":"Не знайдено дозволених матеріалів."};
  }
  if(p.get("stream")!=="1")return Response.json(await finishSearch());
