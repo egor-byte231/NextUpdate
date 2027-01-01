@@ -200,30 +200,67 @@
  el("adSmooth").onchange=()=>{stopPreview(true);resetResult();if(el("adSmooth").checked){if(scrollResult){smoothMessage("Плавне гортання готове.");render(0);updateControls()}else void prepareScroll()}else{cancelScroll();smoothMessage("Звичайний запис без виправлення руху.");seekScreen(0);render(0);updateControls()}};
  for(const id of ["adCTA","adHook","adLink","adFeature","adDuration","adQuality","adStyle"]){el(id).oninput=()=>{if(exporting)return;stopPreview();resetResult();el("adSeek").max=duration();el("adTotal").textContent=formatTime(duration());voiceLength();updateControls();setTime(t);seekScreen(t);render(t)}}
  function supportedMime(withAudio){const formats=withAudio?["video/mp4;codecs=avc1.4d4028,mp4a.40.2","video/mp4","video/webm;codecs=vp8,opus","video/webm"]:["video/mp4;codecs=avc1.4d4028","video/mp4","video/webm;codecs=vp8","video/webm"];return formats.find(x=>MediaRecorder.isTypeSupported(x))}
+ // The complete soundtrack is mixed offline at a fixed duration. Silence
+ // after narration is explicit PCM, not a disconnected/ended audio source.
+ async function mixAdSound(length){
+  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  if(!Offline)throw Error("Браузер не підтримує підготовку звуку.");
+  const rate=48000,offline=new Offline(2,Math.round(length*rate),rate);
+  if(audioFile){
+   const b=await offline.decodeAudioData(await audioFile.arrayBuffer());
+   if(!b.duration)throw Error("Порожня аудіодоріжка.");
+   const music=offline.createBufferSource(),gain=offline.createGain(),volume=narration?.blob ? .18:.85;
+   music.buffer=b;music.loop=true;music.connect(gain);gain.connect(offline.destination);
+   gain.gain.setValueAtTime(0,0);gain.gain.linearRampToValueAtTime(volume,.20);gain.gain.setValueAtTime(volume,length-.50);gain.gain.linearRampToValueAtTime(0,length);music.start(0);music.stop(length)
+  }
+  if(narration){
+   const b=await offline.decodeAudioData(await narration.blob.arrayBuffer());
+   if(b.duration>length+.05)throw Error("Озвучення довше за ролик.");
+   const voice=offline.createBufferSource(),gain=offline.createGain();voice.buffer=b;gain.gain.value=.93;voice.connect(gain);gain.connect(offline.destination);voice.start(0)
+  }
+  return offline.startRendering()
+ }
  async function exportVideo(){
   if(exporting||scrollBusy||voiceBusy||(narration&&narration.duration>duration()+.05)||!readyMedia()||!el("adRights").checked)return;
   stopPreview(true);resetResult();exporting=window.studioAdBusy=true;updateControls();el("adState").textContent="Рендеринг";el("adProgress").hidden=false;el("adProgress").value=0;
-  let stream=null,rec=null,audioContext=null,source=null,voiceSource=null,session=null,canceled=false,wake=null;const length=duration(),withAudio=!!audioFile||!!narration,quality=Number(el("adQuality").value);
-  const abort=()=>{canceled=true;pauseMedia();if(source)try{source.stop()}catch{};if(voiceSource)try{voiceSource.stop()}catch{};session?.reject(new Error("Експорт скасовано."));if(rec&&rec.state!=="inactive")rec.stop()};
+  let stream=null,rec=null,audioContext=null,source=null,session=null,canceled=false,wake=null;const length=duration(),withAudio=!!audioFile||!!narration,quality=Number(el("adQuality").value);
+  const abort=()=>{canceled=true;pauseMedia();if(source)try{source.stop()}catch{};session?.reject(new Error("Експорт скасовано."));if(rec&&rec.state!=="inactive")rec.stop()};
   cancelExport=abort;
   try{
-   const mime=supportedMime(withAudio);if(!mime)throw Error("Браузер не підтримує експорт відео. Відкрий Studio у Chrome.");
    status("Підготовка кадрів"+(withAudio?" та аудіо…":"…"));
-   let audioDest=null,gain=null;
+   let audioDest=null,padded=null,independent=null,encoded=null;
    if(withAudio){
-    const C=window.AudioContext||window.webkitAudioContext;if(!C)throw Error("Браузер не підтримує аудіоекспорт.");
-    audioContext=new C();await audioContext.resume();audioDest=audioContext.createMediaStreamDestination();
-    if(audioFile){const buffer=await audioContext.decodeAudioData(await audioFile.arrayBuffer());if(!buffer.duration)throw Error("Порожня аудіодоріжка.");source=audioContext.createBufferSource();source.buffer=buffer;source.loop=true;gain=audioContext.createGain();source.connect(gain);gain.connect(audioDest)}
-    if(narration){const buffer=await audioContext.decodeAudioData(await narration.blob.arrayBuffer());if(buffer.duration>length+.05)throw Error("Озвучення довше за ролик.");voiceSource=audioContext.createBufferSource();voiceSource.buffer=buffer;const voiceGain=audioContext.createGain();voiceGain.gain.value=.93;voiceSource.connect(voiceGain);voiceGain.connect(audioDest)}
+    padded=await mixAdSound(length);
+    if(canceled)throw Error("Експорт скасовано.");
+    // Prefer the same independent Opus muxer used in the news editor.
+    // The audio encoder receives every sample, even when the narrator ends.
+    if(typeof independentAudioConfig==="function"&&typeof encodeNarration==="function"&&typeof muxNarrationWebM==="function"){
+     independent=await independentAudioConfig([padded]);
+     if(independent)try{
+      status("Кодую повну аудіодоріжку…");
+      encoded=await encodeNarration([padded],independent,p=>{if(!canceled)status("Підготовка звуку · "+Math.round(p)+"%")});
+     }catch(e){if(canceled)throw e;independent=null;encoded=null}
+    }
+    if(!independent){
+     const C=window.AudioContext||window.webkitAudioContext;if(!C)throw Error("Браузер не підтримує аудіоекспорт.");
+     audioContext=new C();await audioContext.resume();
+     // Pad a small additional amount for recorder startup/stop jitter.
+     const full=audioContext.createBuffer(padded.numberOfChannels,padded.length+Math.round(.7*padded.sampleRate),padded.sampleRate);
+     for(let ch=0;ch<padded.numberOfChannels;ch++)full.copyToChannel(padded.getChannelData(ch),ch);
+     source=audioContext.createBufferSource();source.buffer=full;audioDest=audioContext.createMediaStreamDestination();source.connect(audioDest)
+    }
    }
+   const mime=independent?.mime||supportedMime(withAudio);
+   if(!mime)throw Error("Браузер не підтримує експорт відео. Відкрий Studio у Chrome.");
    if(canceled)throw Error("Експорт скасовано.");
    if(document.hidden)throw Error("Повернись до вкладки та повтори експорт.");
    if(navigator.wakeLock?.request){try{wake=await navigator.wakeLock.request("screen")}catch{}}
    canvas.width=quality;canvas.height=Math.round(quality*16/9);render(0);
    stream=canvas.captureStream(0);let track=stream.getVideoTracks()[0];if(typeof track?.requestFrame!=="function"){stream.getTracks().forEach(x=>x.stop());stream=canvas.captureStream(30);track=null}
    if(audioDest)audioDest.stream.getAudioTracks().forEach(x=>stream.addTrack(x));
-   rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:quality===1080?10000000:5000000,...(withAudio?{audioBitsPerSecond:128000}:{})});
+   rec=new MediaRecorder(stream,{mimeType:mime,videoBitsPerSecond:quality===1080?10000000:5000000,...(audioDest?{audioBitsPerSecond:128000}:{})});
    const chunks=[];const complete=new Promise((resolve,reject)=>{rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};rec.onerror=e=>reject(Error(e.error?.message||"Помилка запису"));rec.onstop=()=>resolve(new Blob(chunks,{type:(rec.mimeType||mime).split(";")[0]}))});complete.catch(()=>{});
+   if(!useSmooth()&&media instanceof HTMLVideoElement){seekScreen(0);await media.play()}if(canceled)throw Error("Експорт скасовано.");
    await new Promise((resolve,reject)=>{
     const timer=setTimeout(()=>reject(Error("Запис не запустився. Спробуй HD 720p або Chrome.")),5000);
     session={reject:e=>{clearTimeout(timer);reject(e)}};
@@ -232,9 +269,7 @@
     rec.start(1000);track?.requestFrame()
    });
    if(canceled)throw Error("Експорт скасовано.");
-   if(!useSmooth()&&media instanceof HTMLVideoElement){seekScreen(0);await media.play()}if(canceled)throw Error("Експорт скасовано.");
-   if(source){const now=audioContext.currentTime;gain.gain.setValueAtTime(0,now);const volume=narration?.blob ? .18:.85;gain.gain.linearRampToValueAtTime(volume,now+.20);gain.gain.setValueAtTime(volume,now+length-.5);gain.gain.linearRampToValueAtTime(0,now+length);source.start();source.stop(now+length)}
-   if(voiceSource)voiceSource.start();
+   if(source)source.start();
    status("Створюю анімацію. Не згортай вкладку.");
    await new Promise((resolve,reject)=>{session={reject};const begin=performance.now();let recorded=-1;function step(now){
     if(canceled){reject(Error("Експорт скасовано."));return}
@@ -244,11 +279,17 @@
    }frameId=requestAnimationFrame(step)});
    session=null;pauseMedia();if(rec.state!=="inactive")rec.stop();const raw=await complete;if(canceled)throw Error("Експорт скасовано.");
    status("Перевіряю тривалість і кадри…");el("adProgress").value=98;
-   const result=await finalizeRecordedVideo(raw,length,withAudio);if(canceled)throw Error("Експорт скасовано.");
+   let result;
+   if(independent&&encoded){
+    const checked=await finalizeRecordedVideo(raw,length,false);
+    status("Приєдную повну озвучку до відео…");
+    result=await muxNarrationWebM(checked.blob,encoded,length);
+   }else result=await finalizeRecordedVideo(raw,length,withAudio);
+   if(canceled)throw Error("Експорт скасовано.");
    outputURL=URL.createObjectURL(result.blob);const dl=el("adDownload");dl.href=outputURL;dl.download="next-"+channel+"-ad-"+quality+"p-"+Date.now()+(result.blob.type.includes("mp4")?".mp4":".webm");dl.hidden=false;
    el("adProgress").value=100;el("adState").textContent="Відео готове";status("Готово · "+result.duration.toFixed(1)+" с · "+(result.frames/result.duration).toFixed(1)+" FPS · "+quality+"p · "+(result.blob.type.includes("mp4")?"MP4":"WebM")+". Завантаж файл.")
   }catch(e){if(rec&&rec.state!=="inactive")try{rec.stop()}catch{};el("adState").textContent=canceled?"Скасовано":"Помилка";el("adProgress").value=0;status(canceled?"Експорт скасовано.":e.message||"Не вдалося створити ролик.",!canceled)}
-  finally{session=null;cancelExport=null;cancelAnimationFrame(frameId);stream?.getTracks().forEach(x=>x.stop());if(source)try{source.stop()}catch{};if(voiceSource)try{voiceSource.stop()}catch{};if(audioContext)await audioContext.close().catch(()=>{});if(wake)await wake.release().catch(()=>{});pauseMedia();canvas.width=540;canvas.height=960;exporting=window.studioAdBusy=false;setTime(0);seekScreen(0);render(0);updateControls()}
+  finally{session=null;cancelExport=null;cancelAnimationFrame(frameId);stream?.getTracks().forEach(x=>x.stop());if(source)try{source.stop()}catch{};if(audioContext)await audioContext.close().catch(()=>{});if(wake)await wake.release().catch(()=>{});pauseMedia();canvas.width=540;canvas.height=960;exporting=window.studioAdBusy=false;setTime(0);seekScreen(0);render(0);updateControls()}
  }
  el("adExport").onclick=()=>void exportVideo();el("adCancel").onclick=()=>cancelExport?.();
  document.addEventListener("visibilitychange",()=>{if(document.hidden){if(exporting)cancelExport?.();else stopPreview()}});
