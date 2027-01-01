@@ -46,13 +46,13 @@ function historySaveCurrentImpl(extraKind=null,extraFile=null){
  const id=historyId||(historyId=historyUid()),title=$("title").value.trim()||"Монтаж без назви",audio=currentAudioFile(),credits=currentCreditFile();
  if(audio){historyOutputs.audio=audio}if(extraKind&&extraFile)historyOutputs[extraKind]=extraFile;historyRerenderLinks();
  // Capture references synchronously, before editing releases the source URLs.
- const sceneData=typeof mediaScenes!=="undefined"?mediaScenes.map(s=>{const {asset,objectURL,...data}=s;return {data:JSON.parse(JSON.stringify(data)),kind:asset?.tagName==="VIDEO"?"video":"image",url:objectURL}}):[];
- const mediaSnapshot=Promise.all(sceneData.map(async s=>({data:s.data,kind:s.kind,blob:s.url?await (await fetch(s.url)).blob():null})));
- const visualKind=visual?.tagName==="VIDEO"?"video":"image";const visualSnapshot=visual&&visualURL?fetch(visualURL).then(r=>r.blob()).then(blob=>({blob,kind:visualKind})):Promise.resolve(null);
+ const sceneData=typeof mediaScenes!=="undefined"?mediaScenes.map(s=>{const {asset,assetBlob,objectURL,...data}=s;return {data:JSON.parse(JSON.stringify(data)),kind:asset?.tagName==="VIDEO"?"video":"image",url:objectURL,blob:assetBlob}}):[];
+ const mediaSnapshot=Promise.all(sceneData.map(async s=>{try{return {data:s.data,kind:s.kind,blob:s.blob||(s.url?await (await fetch(s.url)).blob():null)}}catch{return {data:{...s.data,selected:-1},kind:s.kind,blob:null,missing:true}}}));
+ const visualKind=visual?.tagName==="VIDEO"?"video":"image";const visualSnapshot=visual&&visualURL?(visualBlob?Promise.resolve(visualBlob):fetch(visualURL).then(r=>r.blob())).then(blob=>({blob,kind:visualKind})).catch(()=>({missing:true})):Promise.resolve(null);
  const project={id,title,script:$("script").value,updatedAt:Date.now(),format:$("format").value,style:$("videoStyle").value,quality:$("exportQuality").value,mode:$("mediaMode").value,subs:$("subs").checked,verified:$("verified").checked,rights:$("rights").checked,review:$("mediaReview").checked,segments:[...segments],durations:audio?.durations||[],duration:timelineDuration(),voice:voiceName(),voiceId:$("voice").value,sceneCount:sceneData.length};
  const fileList=[...(audio?[["audio",audio]]:[]),...(credits?[["credits",credits]]:[]),...(extraKind&&extraFile?[[extraKind,extraFile]]:[])];
  const snapshot=Promise.all([mediaSnapshot,visualSnapshot]);snapshot.catch(()=>{});
- const work=async()=>{try{const [scenes,ownVisual]=await snapshot;const db=await historyOpen(),existing=await historyGet("projects",id),available={...(existing?.available||{})};for(const [kind,f] of fileList)available[kind]={name:f.name,size:f.blob.size,quality:f.quality||null};const tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").put({...project,createdAt:existing?.createdAt||project.updatedAt,scenes,ownVisual,available});for(const [kind,f] of fileList)tx.objectStore("files").put({key:id+":"+kind,project:id,kind,...f});await done;historyMessage("Збережено в історії на цьому пристрої.");return true}catch(e){historyMessage("Не вдалося зберегти історію: "+(e?.name==="QuotaExceededError"?"бракує місця в браузері":e.message||"сховище недоступне")+". Завантаж готові файли.");return false}};
+ const work=async()=>{try{const [scenes,ownVisual]=await snapshot;const db=await historyOpen(),existing=await historyGet("projects",id),available={...(existing?.available||{})};for(const [kind,f] of fileList)available[kind]={name:f.name,size:f.blob.size,quality:f.quality||null};const tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").put({...project,createdAt:existing?.createdAt||project.updatedAt,scenes,ownVisual:ownVisual?.blob?ownVisual:null,available});for(const [kind,f] of fileList)tx.objectStore("files").put({key:id+":"+kind,project:id,kind,...f});await done;const missing=scenes.filter(s=>s.missing).length+(ownVisual?.missing?1:0);historyMessage(missing?"Готові файли збережено. Не вдалося зберегти "+missing+" вихідних кадрів.":"Збережено в історії на цьому пристрої.");return true}catch(e){historyMessage("Не вдалося зберегти історію: "+(e?.name==="QuotaExceededError"?"бракує місця в браузері":e.message||"сховище недоступне")+". Завантаж готові файли.");return false}};
  const result=historyQueue.then(work,work);historyQueue=result;return result;
 }
 async function historyRestore(id){
@@ -60,11 +60,11 @@ async function historyRestore(id){
  busy=true;historyRestoring=true;buttons();historyMessage("Відкриваю збережений монтаж…");
  try{
   const p=await historyGet("projects",id);if(!p)throw Error("Проєкт відсутній");const audio=await historyGet("files",id+":audio");
-  const restored=[];for(const s of p.scenes||[]){const a=s.blob?await decodeAsset(s.blob,s.kind):null;restored.push({...s.data,asset:a?.element||null,objectURL:a?.url||null})}
+  const restored=[];for(const s of p.scenes||[]){const a=s.blob?await decodeAsset(s.blob,s.kind):null;restored.push({...s.data,asset:a?.element||null,assetBlob:a?.blob||null,objectURL:a?.url||null})}
   const own=p.ownVisual?await decodeAsset(p.ownVisual.blob,p.ownVisual.kind):null;
   let restoredClips=[];if(audio){const ac=audioCtx||(audioCtx=new (window.AudioContext||window.webkitAudioContext)()),buf=await ac.decodeAudioData(await audio.blob.arrayBuffer());let cursor=0;const lengths=p.durations||[];if(lengths.length){for(let i=0;i<lengths.length;i++){const end=i===lengths.length-1?buf.length:Math.min(buf.length,cursor+Math.round(lengths[i]*buf.sampleRate));if(end<=cursor)continue;const b=ac.createBuffer(buf.numberOfChannels,end-cursor,buf.sampleRate);for(let c=0;c<buf.numberOfChannels;c++)b.copyToChannel(buf.getChannelData(c).subarray(cursor,end),c);restoredClips.push(b);cursor=end}}else restoredClips=[buf]}
   clearMediaScenes();removeVisual();resetAudio();selected=null;$("title").value=p.title;$("script").value=p.script;$("count").textContent=p.script.length+" / 1800";$("format").value=p.format;$("videoStyle").value=p.style;$("mediaMode").value=p.mode;$("exportQuality").value=p.quality||"1080";if(p.voiceId&&Array.from($("voice").options).some(o=>o.value===p.voiceId))$("voice").value=p.voiceId;$("subs").checked=p.subs;$("verified").checked=p.verified;$("rights").checked=p.rights;$("mediaReview").checked=p.review;
-  mediaScenes=restored;lastScene=-1;visual=own?.element||null;visualURL=own?.url||null;clips=restoredClips;segments=p.segments||[];total=clips.reduce((n,x)=>n+x.duration,0);setCanvasQuality(false);$("duration").textContent=(total?"":"≈ ")+clock(timelineDuration());historyId=id;historyAudio=audio||null;historyOutputs=Object.create(null);for(const kind of ["audio","silent","voiced"]){if(p.available?.[kind]){const f=kind==="audio"?audio:await historyGet("files",id+":"+kind);if(f)historyOutputs[kind]=f}}historyRerenderLinks();sceneCardList();draw(0);state("Монтаж відновлено");showStudioTab(false);say("Монтаж відкрито з історії.");historyMessage("Монтаж відновлено. Можна створити відсутні файли.");
+  mediaScenes=restored;lastScene=-1;visual=own?.element||null;visualURL=own?.url||null;visualBlob=own?.blob||null;clips=restoredClips;segments=p.segments||[];total=clips.reduce((n,x)=>n+x.duration,0);setCanvasQuality(false);$("duration").textContent=(total?"":"≈ ")+clock(timelineDuration());historyId=id;historyAudio=audio||null;historyOutputs=Object.create(null);for(const kind of ["audio","silent","voiced"]){if(p.available?.[kind]){const f=kind==="audio"?audio:await historyGet("files",id+":"+kind);if(f)historyOutputs[kind]=f}}historyRerenderLinks();sceneCardList();draw(0);state("Монтаж відновлено");showStudioTab(false);say("Монтаж відкрито з історії.");historyMessage("Монтаж відновлено. Можна створити відсутні файли.");
  }catch(e){historyMessage("Не вдалося відкрити монтаж: "+e.message)}finally{historyRestoring=false;busy=false;buttons()}
 }
 function historyButton(text,action,cls=""){const b=document.createElement("button");b.type="button";b.textContent=text;b.className=cls;b.onclick=action;return b}
@@ -78,15 +78,20 @@ async function historyRender(){
 }
 function showStudioTab(showHistory){$("editorView").hidden=showHistory;$("historyView").hidden=!showHistory;$("editorTab").setAttribute("aria-selected",String(!showHistory));$("historyTab").setAttribute("aria-selected",String(showHistory));if(showHistory)void historyRender()}
 function updateHistoryControls(){
- const locked=busy||running||mediaWorking(),hasContent=Boolean(clips.length||$("script").value.trim()||visual),approved=$("verified").checked&&(!visual||$("rights").checked)&&(typeof autoMediaApproved!=="function"||autoMediaApproved());
+ const locked=busy||running||mediaWorking(),hasContent=Boolean(clips.length||$("script").value.trim()||visual||hasAutoMedia());
  for(const key of ["exportAudio","renderAudio"])$(key).disabled=locked||!clips.length;
- for(const key of ["exportSilent","renderSilent"])$(key).disabled=locked||!hasContent||!approved;
- $("exportVoiced").disabled=locked||!clips.length||!approved;$("exportQuality").disabled=locked;$("historyTab").disabled=locked;$("editorTab").disabled=locked;
+ for(const key of ["exportSilent","renderSilent"])$(key).disabled=locked||!hasContent;
+ $("exportVoiced").disabled=locked||!clips.length;$("render").disabled=locked||!clips.length;$("exportRequirements").textContent=locked?"Зачекай завершення поточної операції.":!hasContent?"Додай сценарій або медіа.":!clips.length?"Озвучки ще немає. Відео без аудіо можна створити зараз.":"Усі три формати доступні. Перед експортом потрібно підтвердити факти та права на матеріали.";$("exportQuality").disabled=locked;$("historyTab").disabled=locked;$("editorTab").disabled=locked;
 }
 async function requestExport(kind){
  if(busy||running||mediaWorking())return;
  if(kind==="audio"){if(!clips.length)return;try{const f=currentAudioFile();historyDownload(f.blob,f.name);void historySaveCurrent("audio",f)}catch(e){historyMessage(e.message)}return}
  const existing=historyOutputs[kind];if(existing&&existing.quality===$("exportQuality").value+"p"){historyDownload(existing.blob,existing.name);return}
+ const checks=[];
+ if(!$("verified").checked)checks.push("• Факти сценарію перевірено.");
+ if(visual&&!$("rights").checked)checks.push("• Є право використовувати завантажене медіа.");
+ if(hasAutoMedia()&&!$("mediaReview").checked)checks.push("• Автоматично підібрані кадри перевірено, їхні ліцензії та авторство враховано.");
+ if(checks.length){if(!confirm("Підтверди перед експортом:\n"+checks.join("\n"))){historyMessage("Експорт скасовано. Перевір матеріали й повтори.");return}$("verified").checked=true;if(visual)$("rights").checked=true;if(hasAutoMedia())$("mediaReview").checked=true;buttons()}
  await run(true,kind==="voiced");
 }
 $("editorTab").onclick=()=>showStudioTab(false);$("historyTab").onclick=()=>showStudioTab(true);$("historyRefresh").onclick=historyRender;
