@@ -24,7 +24,28 @@
  const smoothMessage=txt=>el("adSmoothStatus").textContent=txt;
  function status(message,error=false){el("adStatus").textContent=message;el("adStatus").classList.toggle("ad-status-error",error)}
  function resetResult(){if(outputURL){URL.revokeObjectURL(outputURL);outputURL=null}el("adDownload").hidden=true;el("adDownload").removeAttribute("href");el("adState").textContent="Чернетка"}
- function updateControls(){for(const id of ids)el(id).disabled=exporting;el("adRemoveMedia").disabled=exporting||(!media&&!mediaLoading);el("adRemoveAudio").disabled=exporting||!audioFile;el("adPlay").disabled=exporting||scrollBusy;el("adGenerateVoice").disabled=exporting||voiceBusy||!el("adNarration").value.trim();el("adVoiceRemove").disabled=exporting||voiceBusy||!narration;el("adVoiceCancel").hidden=!voiceBusy;for(const id of ["adNarration","adUseText","adVoice","adVoiceToken","adVoiceConsent"])el(id).disabled=exporting||voiceBusy;el("adExport").disabled=exporting||scrollBusy||voiceBusy||(narration&&narration.duration>duration()+.05)||!readyMedia()||!el("adRights").checked||!window.MediaRecorder||!canvas.captureStream;el("adCancel").hidden=!exporting;for(const b of el("adChannels").children)b.disabled=exporting||voiceBusy;if(typeof updateHistoryControls==="function")updateHistoryControls()}
+ function updateControls(){for(const id of ids)el(id).disabled=exporting;el("adRemoveMedia").disabled=exporting||(!media&&!mediaLoading);el("adRemoveAudio").disabled=exporting||!audioFile;el("adPlay").disabled=exporting||scrollBusy;el("adGenerateVoice").disabled=exporting||voiceBusy||!el("adNarration").value.trim();el("adVoiceRemove").disabled=exporting||voiceBusy||!narration;el("adVoiceCancel").hidden=!voiceBusy;for(const id of ["adNarration","adUseText","adVoice","adVoiceToken","adVoiceConsent"])el(id).disabled=exporting||voiceBusy;updateExportGate();el("adCancel").hidden=!exporting;for(const b of el("adChannels").children)b.disabled=exporting||voiceBusy;if(typeof updateHistoryControls==="function")updateHistoryControls()}
+ function updateExportGate(){
+  const reasons=[];
+  const rights=el("adRights").checked;
+  const longVoice=narration&&narration.duration>duration()+.05;
+  const fit=longVoice?[10,15,20,30].find(v=>v+.05>=narration.duration):null;
+  if(mediaLoading)reasons.push("Зачекай, поки відкриється файл.");
+  else if(!readyMedia())reasons.push("Додай запис екрана або скриншот.");
+  if(scrollBusy)reasons.push("Триває аналіз гортання.");
+  if(voiceBusy)reasons.push("Триває створення озвучення.");
+  if(longVoice)reasons.push("Озвучення "+narration.duration.toFixed(1)+" с, а ролик — "+duration()+" с. "+(fit?"Збільш тривалість.":"Скороти текст та згенеруй озвучення повторно."));
+  if(!rights)reasons.push("Підтвердь права на завантажені матеріали.");
+  if(!window.MediaRecorder||!canvas.captureStream)reasons.push("Цей браузер не підтримує локальний експорт. Відкрий у Chrome.");
+  el("adExport").disabled=exporting||!!reasons.length;
+  el("adConfirmAtExport").hidden=exporting||rights||!readyMedia();
+  el("adRightsExport").checked=rights;
+  el("adRightsExport").disabled=exporting;
+  el("adFitDuration").hidden=exporting||!fit;el("adFitDuration").disabled=exporting;
+  if(fit)el("adFitDuration").textContent="Збільшити тривалість до "+fit+" с";
+  el("adExportGate").textContent=exporting?"":reasons.length?reasons.join(" "):"Усе готово до створення відео.";
+  el("adExportGate").classList.toggle("ad-status-error",!exporting&&!!reasons.length);
+ }
  function setTime(next){t=Math.max(0,Math.min(duration(),next));el("adClock").textContent=formatTime(t);el("adSeek").value=t}
  function drawText(c,txt,x,y,max,size,color="#fff",weight=800,maxLines=3){
   c.font=weight+" "+size+"px Arial, sans-serif";c.textAlign="center";c.textBaseline="top";c.fillStyle=color;
@@ -127,7 +148,7 @@
    if(controller.signal.aborted||mediaToken!==token)return;
    scrollResult=result;
    if(result){smoothMessage("Готово! Рух відновлено без пауз із послідовних кадрів.");status("Плавне гортання готове. Переглянь ролик перед експортом.")}
-   else{smoothMessage("Не вдалося надійно з'єднати кадри. Використовую оригінальний запис; спробуй довгий скриншот або повільніший запис в одному напрямку.");status("Плавне гортання недоступне для цього запису.")}
+   else{smoothMessage("Не вдалося надійно з'єднати кадри. Використовую оригінальний запис; спробуй довгий скриншот або повільніший запис в одному напрямку.");status("Плавне гортання недоступне для цього запису. Експорт можливий із оригінальним записом.")}
   }catch(e){if(!controller.signal.aborted&&mediaToken===token)smoothMessage("Не вдалося проаналізувати гортання. Можна використати оригінальний запис або довгий скриншот.")}
   finally{if(scrollAbort===controller){scrollAbort=null;scrollBusy=false;el("adSmoothProgress").hidden=true;setTime(0);seekScreen(0);render(0);updateControls()}}
  }
@@ -173,6 +194,8 @@
  el("adMedia").onchange=()=>{void loadMedia(el("adMedia").files[0])};el("adRemoveMedia").onclick=clearMedia;
  el("adAudio").onchange=()=>setAudio(el("adAudio").files[0]);el("adRemoveAudio").onclick=clearAudio;
  el("adRights").onchange=updateControls;
+ el("adRightsExport").onchange=()=>{el("adRights").checked=el("adRightsExport").checked;updateControls()};
+ el("adFitDuration").onclick=()=>{if(!narration)return;const fit=[10,15,20,30].find(v=>v+.05>=narration.duration);if(!fit)return;el("adDuration").value=String(fit);el("adDuration").dispatchEvent(new Event("input",{bubbles:true}))};
  el("adVoice").onchange=()=>{clearNarration();voiceOptions()};el("adNarration").oninput=clearNarration;el("adUseText").onclick=fillVoiceText;el("adGenerateVoice").onclick=()=>void generateVoice();el("adVoiceRemove").onclick=clearNarration;el("adVoiceCancel").onclick=()=>voiceAbort?.abort();
  el("adSmooth").onchange=()=>{stopPreview(true);resetResult();if(el("adSmooth").checked){if(scrollResult){smoothMessage("Плавне гортання готове.");render(0);updateControls()}else void prepareScroll()}else{cancelScroll();smoothMessage("Звичайний запис без виправлення руху.");seekScreen(0);render(0);updateControls()}};
  for(const id of ["adCTA","adHook","adLink","adFeature","adDuration","adQuality","adStyle"]){el(id).oninput=()=>{if(exporting)return;stopPreview();resetResult();el("adSeek").max=duration();el("adTotal").textContent=formatTime(duration());voiceLength();updateControls();setTime(t);seekScreen(t);render(t)}}
