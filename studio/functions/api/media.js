@@ -1,4 +1,6 @@
 const unsafe=/вибух|обстріл|бомб|терор|теракт|збро|ракет|дрон|бойов|фронт|боєприп|вбив|загину|загиб|розстріл|штурм|напад|атака|weapon|attack|missile|drone|shooting|bomb|military|killed|terror|gun|rifle|ammunition/i;
+const notEditorial=/\b(?:memes?|parody|parodies|satire|satirical|spoof|prank|comedy|funny|humou?r|reaction video|fan edit|fanmade|cartoons?|anime|animated meme|deepfake|ai.generated|video game|gameplay|machinima|mashup|troll|shitpost|road sign|traffic sign|signpost|flag animation|map animation)\b|мем[иі]?|пароді|пароди|сатира|прикол|мультфільм|дипфейк|шарж|карикатур/i;
+const editorialItem=x=>!notEditorial.test([x.title,x.searchText].filter(Boolean).join(" ").replace(/[_-]/g," "));
 const agent="NextUpdateStudio/1.1 (https://nextupdate-studio.pages.dev)";
 const plain=(v,n=250)=>String(v||"").replace(/<[^>]*>/g," ").replace(/&(?:amp|nbsp|quot|lt|gt|#\d+);/g," ").replace(/\s+/g," ").trim().slice(0,n);
 function httpsURL(v){try{const u=new URL(v);return u.protocol==="https:"&&!u.username&&!u.password&&!u.port?u:null}catch{return null}}
@@ -239,11 +241,11 @@ export async function onRequestGet({request:incoming,env={}}){
  if(mode!=="video"&&env.PIXABAY_API_KEY)add("Pixabay фото",pixabay(q,"image",env.PIXABAY_API_KEY,origin));
  async function finishSearch(report=()=>{}){
  report({type:"start",sources:jobs.map(x=>x.name)});
- const results=await Promise.allSettled(jobs.map(x=>x.promise.then(items=>{report({type:"source",name:x.name,ok:true,count:items.length});return items},e=>{report({type:"source",name:x.name,ok:false,count:0});throw e})));
+ const results=await Promise.allSettled(jobs.map(x=>x.promise.then(items=>{items=items.filter(editorialItem);report({type:"source",name:x.name,ok:true,count:items.length});return items},e=>{report({type:"source",name:x.name,ok:false,count:0});throw e})));
  const status=jobs.map((x,i)=>({name:x.name,ok:results[i].status==="fulfilled",count:results[i].status==="fulfilled"?results[i].value.length:0}));
  let items=results.flatMap(x=>x.status==="fulfilled"?x.value:[]);
  if(mode!=="video"&&!items.some(x=>x.kind==="image")){
-  try{report({type:"fallback",name:"Wikipedia"});const found=await wikipedia(q);items.push(...found);status.push({name:"Wikipedia",ok:true,count:found.length});report({type:"source",...status.at(-1)})}catch{status.push({name:"Wikipedia",ok:false,count:0});report({type:"source",...status.at(-1)})}
+  try{report({type:"fallback",name:"Wikipedia"});const found=(await wikipedia(q)).filter(editorialItem);items.push(...found);status.push({name:"Wikipedia",ok:true,count:found.length});report({type:"source",...status.at(-1)})}catch{status.push({name:"Wikipedia",ok:false,count:0});report({type:"source",...status.at(-1)})}
  }
  const seen=new Set();items=items.sort((a,b)=>b.score-a.score).filter(x=>{const u=x.kind+":"+(x.source==="Coverr"?x.id:x.page);if(seen.has(u))return false;seen.add(u);return true});
  // Preserve both types for mixed selection.
