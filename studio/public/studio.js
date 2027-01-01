@@ -1,6 +1,6 @@
 "use strict";
 const $=id=>document.getElementById(id), canvas=$("canvas"),ctx=canvas.getContext("2d");
-let news=[],selected=null,clips=[],segments=[],total=0,audioCtx,visual=null,visualURL=null,outputURL=null,busy=false,running=false,stopRequested=false,activeSources=[],raf=0,recorder=null,worker=null,workerPending=null,workerSeq=0,sampleSource=null,sampleStop=null,voiceBusy=false;
+let news=[],selected=null,clips=[],segments=[],total=0,audioCtx,visual=null,visualURL=null,visualBlob=null,outputURL=null,busy=false,running=false,stopRequested=false,activeSources=[],raf=0,recorder=null,worker=null,workerPending=null,workerSeq=0,sampleSource=null,sampleStop=null,voiceBusy=false;
 let renderScale=1;
 let movaReady=false,movaChecking=false,movaController=null,movaCancelling=false;
 const movaURL="http://127.0.0.1:8765";
@@ -242,8 +242,8 @@ $("speak").onclick=async()=>{
  catch(e){resetAudio();say(e.message);taskError(e.message)}finally{busy=false;voiceBusy=false;buttons();draw(0);if(voiceIsEleven())void checkEleven()}
 };
 $("audio").onchange=async()=>{const f=$("audio").files[0];if(!f)return;if(f.size>30*1024*1024){say("Аудіо має бути менше 30 МБ.");return}resetAudio();busy=true;buttons();task("Завантаження власної озвучки",null,f.name+" · декодування аудіо");try{const ac=await context(),buf=await ac.decodeAudioData(await f.arrayBuffer());if(buf.duration>180)throw Error("Озвучка має бути до 3 хвилин.");clips=[buf];segments=[""];total=buf.duration;$("subs").checked=false;$("duration").textContent=clock(total);state("Озвучено");task("Озвучення готове",100,"Тривалість "+clock(total),"done");say("Власна озвучка завантажена; автоматичні субтитри вимкнені, бо немає часових міток.");if(typeof historySaveCurrent==="function")void historySaveCurrent()}catch(e){resetAudio();taskError(e.message);say(e.message)}finally{busy=false;buttons();draw(0)}};
-function removeVisual(){if(visual?.tagName==="VIDEO")visual.pause();if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=null;$("media").value="";$("rights").checked=false;resetOutput();buttons();draw(0)}
-$("remove").onclick=removeVisual;$("media").onchange=async()=>{const f=$("media").files[0];if(!f)return;if(typeof clearMediaScenes==="function")clearMediaScenes();if(f.size>100*1024*1024){say("Медіа має бути менше 100 МБ.");return}if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=URL.createObjectURL(f);$("rights").checked=false;resetOutput();try{if(f.type.startsWith("image/")){const im=new Image();im.src=visualURL;await im.decode();visual=im}else if(f.type.startsWith("video/")){const v=document.createElement("video");v.muted=true;v.loop=true;v.playsInline=true;v.src=visualURL;await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=no});visual=v}else throw Error("Непідтримуваний файл");say("Медіа додано. Підтверди право на його використання.");if(typeof historySaveCurrent==="function")void historySaveCurrent()}catch{removeVisual();say("Не вдалося відкрити медіа.")}buttons();draw(0)};
+function removeVisual(){if(visual?.tagName==="VIDEO")visual.pause();if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=null;visualBlob=null;$("media").value="";$("rights").checked=false;resetOutput();buttons();draw(0)}
+$("remove").onclick=removeVisual;$("media").onchange=async()=>{const f=$("media").files[0];if(!f)return;if(typeof clearMediaScenes==="function")clearMediaScenes();if(f.size>100*1024*1024){say("Медіа має бути менше 100 МБ.");return}if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=URL.createObjectURL(f);visualBlob=f;$("rights").checked=false;resetOutput();try{if(f.type.startsWith("image/")){const im=new Image();im.src=visualURL;await im.decode();visual=im}else if(f.type.startsWith("video/")){const v=document.createElement("video");v.muted=true;v.loop=true;v.playsInline=true;v.src=visualURL;await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=no});visual=v}else throw Error("Непідтримуваний файл");say("Медіа додано. Підтверди право на його використання.");if(typeof historySaveCurrent==="function")void historySaveCurrent()}catch{removeVisual();say("Не вдалося відкрити медіа.")}buttons();draw(0)};
 function codec(withAudio=true){if(!window.MediaRecorder||!canvas.captureStream)return null;return (withAudio?["video/mp4","video/mp4;codecs=avc1.640028,mp4a.40.2","video/webm;codecs=vp8,opus","video/webm;codecs=vp9,opus","video/webm"]:["video/mp4","video/mp4;codecs=avc1.640028","video/webm;codecs=vp8","video/webm;codecs=vp9","video/webm"]).find(t=>MediaRecorder.isTypeSupported(t))||null}
 function finish(){cancelAnimationFrame(raf);for(const s of activeSources){try{s.stop()}catch{}try{s.disconnect()}catch{}}activeSources=[];if(visual?.tagName==="VIDEO")visual.pause();if(typeof stopAutoPlayback==="function")stopAutoPlayback();running=false;recorder=null;if(renderScale!==1){setCanvasQuality(false);draw(0)}buttons()}
 async function silentPreview(){
@@ -280,9 +280,10 @@ async function run(exporting,withAudio=true){
     busy=true;finish();
     if(outputURL)URL.revokeObjectURL(outputURL);outputURL=URL.createObjectURL(blob);$("download").href=outputURL;$("download").download=file.name;$("download").hidden=false;
     state("Відео готове");task("Збереження готового відео",99,quality+"p · "+(blob.size/1048576).toFixed(1)+" МБ");
+    if(typeof historyOutputs!=="undefined"){historyOutputs[kind]=file;historyRerenderLinks()}
+    if(typeof historyDownload==="function")historyDownload(blob,file.name);
     let stored=false;try{if(typeof historySaveCurrent==="function")stored=await historySaveCurrent(kind,file)}catch(e){say("Не вдалося записати історію: "+e.message)}
     busy=false;buttons();say("Відео готове. Джерела матеріалів збережені окремо.");task("Відео готове",100,quality+"p · "+(stored?"збережено в історії":"завантаж готовий файл · історія недоступна"),"done");
-    if(typeof historyDownload==="function")historyDownload(blob,file.name);
    };
    rec.start(500);
   }
