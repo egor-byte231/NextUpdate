@@ -129,13 +129,23 @@ async function synthesizeMova(parts){
  }catch(e){if(controller.signal.aborted)throw Error("Очікування припинено. Termux може ще завершувати поточний фрагмент.");if(e instanceof TypeError){movaReady=false;$("movaStatus").textContent="Підключення втрачено. Перевір Termux.";throw Error("Локальний міст недоступний. Перевір Termux і дозвіл Chrome.")}throw e}
  finally{movaController=null}
 }
+function showElevenUsage(usage){
+ const n=v=>Number(v).toLocaleString("uk-UA");
+ $("elevenRemaining").textContent=usage?n(usage.remaining):"—";
+ $("elevenUsed").textContent=usage?"Використано "+n(usage.used)+" / "+n(usage.limit)+" кредитів"+(usage.tier?" · "+usage.tier:""):"Використано — / —";
+ $("elevenCreditProgress").value=usage&&usage.limit?Math.min(100,100*usage.used/usage.limit):0;
+ $("elevenReset").textContent="Оновлення ліміту: "+(usage?.resetAt?new Date(usage.resetAt*1000).toLocaleString("uk-UA",{dateStyle:"medium",timeStyle:"short",timeZone:"Europe/Kyiv"})+" (Київ)":"—");
+ $("elevenChecked").textContent=usage?"Баланс перевірено: "+new Date(usage.checkedAt).toLocaleTimeString("uk-UA",{hour:"2-digit",minute:"2-digit",second:"2-digit",timeZone:"Europe/Kyiv"})+" (Київ)":"Дані ще не отримані або недоступні.";
+}
 async function checkEleven(){
  if(elevenChecking||busy||running||mediaWorking())return;
- elevenChecking=true;elevenReady=false;buttons();$("elevenStatus").textContent="Перевіряю конфігурацію…";
- const c=new AbortController(),t=setTimeout(()=>c.abort(),10000);
- try{const r=await fetch("/api/speak",{cache:"no-store",signal:c.signal});const d=await r.json();if(!r.ok)throw Error("Конфігурація недоступна.");
- elevenReady=d.enabled===true;$("elevenStatus").textContent=elevenReady?"Налаштовано · Макс Цукренко. Доступ до голосу перевіриться при генерації.":"ElevenLabs не активовано редакцією.";
- }catch(e){$("elevenStatus").textContent="Не вдалося перевірити конфігурацію."}finally{clearTimeout(t);elevenChecking=false;buttons()}
+ elevenChecking=true;elevenReady=false;buttons();$("elevenStatus").textContent="Оновлюю баланс…";
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
+ try{const r=await fetch("/api/speak",{cache:"no-store",signal:c.signal});const d=await r.json();if(!r.ok)throw Error(d.error||"Конфігурація недоступна.");
+ if(!d.enabled){showElevenUsage(null);$("elevenStatus").textContent="ElevenLabs не активовано редакцією.";return}
+ if(!d.usage||!Number.isSafeInteger(d.usage.remaining))throw Error("Баланс не отримано.");
+ showElevenUsage(d.usage);elevenReady=d.usage.remaining>0;$("elevenStatus").textContent=elevenReady?"Налаштовано · Макс Цукренко. Доступ до голосу перевіриться при генерації.":"Кредити вичерпано. Озвучення призупинено.";
+ }catch(e){showElevenUsage(null);$("elevenStatus").textContent=e.name==="AbortError"?"Не вдалося отримати баланс вчасно.":e.message}finally{clearTimeout(t);elevenChecking=false;buttons()}
 }
 $("elevenCheck").onclick=checkEleven;
 async function synthesizeEleven(parts){
@@ -174,7 +184,7 @@ $("sample").onclick=async()=>{
   const [buffer]=toBuffers(ac,result);await ac.resume();sampleSource=ac.createBufferSource();sampleSource.buffer=buffer;sampleSource.connect(ac.destination);say("Прослуховування голосу "+voiceName()+".");task("Голос готовий",100,"Прослуховування "+voiceName(),"done");
   await new Promise(resolve=>{sampleStop=resolve;sampleSource.onended=resolve;sampleSource.start()});
   say("Обери голос і створи озвучення сценарію.");
- }catch(e){say(e.message);taskError(e.message)}finally{sampleStop=null;sampleSource=null;busy=false;voiceBusy=false;buttons()}
+ }catch(e){say(e.message);taskError(e.message)}finally{sampleStop=null;sampleSource=null;busy=false;voiceBusy=false;buttons();if(voiceIsEleven())void checkEleven()}
 };
 $("speak").onclick=async()=>{
  if(busy||running||!voiceAllowed())return;
@@ -182,7 +192,7 @@ $("speak").onclick=async()=>{
  if(!parts.length||parts.length>30||parts.some(s=>s.length>350)){say("Скороти сценарій або поділи довгі речення.");return}
  resetAudio();busy=true;voiceBusy=true;buttons();state("Озвучення…");say(voiceIsEleven()?"Генерую хмарне озвучення. Не закривай вкладку.":"Перший запуск може потребувати кілька хвилин. Не закривай вкладку.");task("Підготовка озвучення",null,voiceIsEleven()?"Підключення ElevenLabs…":"Підключення локальної моделі…");
  try{const ac=await context(),result=await synthesize(parts);clips=toBuffers(ac,result);segments=parts;total=clips.reduce((n,x)=>n+x.duration,0);$("duration").textContent=clock(total);state("Озвучено");say("Озвучення готове · "+result.backend.toUpperCase()+". Можна переглянути та створити відео.");task("Озвучення готове",100,"Тривалість: "+clock(total)+" · "+result.backend.toUpperCase(),"done")}
- catch(e){resetAudio();say(e.message);taskError(e.message)}finally{busy=false;voiceBusy=false;buttons();draw(0)}
+ catch(e){resetAudio();say(e.message);taskError(e.message)}finally{busy=false;voiceBusy=false;buttons();draw(0);if(voiceIsEleven())void checkEleven()}
 };
 $("audio").onchange=async()=>{const f=$("audio").files[0];if(!f)return;if(f.size>30*1024*1024){say("Аудіо має бути менше 30 МБ.");return}resetAudio();busy=true;buttons();try{const ac=await context(),buf=await ac.decodeAudioData(await f.arrayBuffer());if(buf.duration>180)throw Error("Озвучка має бути до 3 хвилин.");clips=[buf];segments=[""];total=buf.duration;$("subs").checked=false;$("duration").textContent=clock(total);state("Озвучено");say("Власна озвучка завантажена; автоматичні субтитри вимкнені, бо немає часових міток.")}catch(e){resetAudio();say(e.message)}finally{busy=false;buttons();draw(0)}};
 function removeVisual(){if(visual?.tagName==="VIDEO")visual.pause();if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=null;$("media").value="";$("rights").checked=false;resetOutput();buttons();draw(0)}

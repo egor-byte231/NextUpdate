@@ -4,7 +4,19 @@ const MODEL="eleven_flash_v2_5";
 const json=(data,status=200)=>Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 export async function onRequest({request,env}) {
  const enabled=env.ELEVENLABS_ENABLED==="true"&&Boolean(env.ELEVENLABS_API_KEY);
- if(request.method==="GET")return json({enabled,voice:"Maks Tsukrenko",model:MODEL});
+ if(request.method==="GET"){
+  const base={enabled,voice:"Maks Tsukrenko",model:MODEL};
+  if(!enabled)return json(base);
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
+  try{
+   const r=await fetch("https://api.elevenlabs.io/v1/user/subscription",{headers:{"xi-api-key":env.ELEVENLABS_API_KEY,"Accept":"application/json"},signal:c.signal,redirect:"error"});
+   if(!r.ok){await r.body?.cancel().catch(()=>{});return json({...base,error:r.status===401||r.status===403?"Немає доступу до статистики підписки ElevenLabs.":"Не вдалося отримати баланс ElevenLabs."},502)}
+   const d=await r.json();const used=d.character_count,limit=d.character_limit;
+   if(!Number.isSafeInteger(used)||used<0||!Number.isSafeInteger(limit)||limit<0)return json({...base,error:"ElevenLabs повернув некоректний баланс."},502);
+   const reset=d.next_character_count_reset_unix;
+   return json({...base,usage:{used,limit,remaining:Math.max(0,limit-used),tier:typeof d.tier==="string"?d.tier.slice(0,40):null,resetAt:Number.isSafeInteger(reset)&&reset>0&&reset<8640000000000?reset:null,checkedAt:Date.now()}});
+  }catch{return json({...base,error:"Не вдалося отримати баланс ElevenLabs."},502)}finally{clearTimeout(t)}
+ }
  if(request.method!=="POST")return json({error:"Метод не підтримується."},405);
  if(!enabled)return json({error:"ElevenLabs ще не активовано редакцією."},503);
  if(request.headers.get("Origin")!==new URL(request.url).origin)return json({error:"Запит має надходити зі Studio."},403);
