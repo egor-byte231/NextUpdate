@@ -3,9 +3,11 @@ const $=id=>document.getElementById(id), canvas=$("canvas"),ctx=canvas.getContex
 let news=[],selected=null,clips=[],segments=[],total=0,audioCtx,visual=null,visualURL=null,outputURL=null,busy=false,running=false,stopRequested=false,activeSources=[],raf=0,recorder=null,worker=null,workerPending=null,workerSeq=0,sampleSource=null,sampleStop=null,voiceBusy=false;
 let movaReady=false,movaChecking=false,movaController=null,movaCancelling=false;
 const movaURL="http://127.0.0.1:8765";
+let elevenReady=false,elevenChecking=false,elevenController=null;
+const voiceIsEleven=()=>$("voice").value==="maks";
 const voiceIsMova=()=>$("voice").value==="mykyta";
-const voiceAllowed=()=>voiceIsMova()?(movaReady&&!movaCancelling):$("modelTerms").checked;
-const voiceName=()=>voiceIsMova()?"Микита":$("voice").value;
+const voiceAllowed=()=>voiceIsEleven()?elevenReady:voiceIsMova()?(movaReady&&!movaCancelling):$("modelTerms").checked;
+const voiceName=()=>voiceIsEleven()?"Макс Цукренко":voiceIsMova()?"Микита":$("voice").value;
 const movaHeaders=()=>({Authorization:"Bearer "+$("movaToken").value.trim()});
 const clock=s=>Math.floor(s/60).toString().padStart(2,"0")+":"+Math.floor(s%60).toString().padStart(2,"0");
 const say=s=>{$("message").textContent=s};
@@ -20,10 +22,10 @@ function task(stage,percent,detail="",kind="working"){
  if(info.textContent!==detail)info.textContent=detail;
 }
 function taskError(detail){task("Завдання не завершено",0,detail,"error")}
-function mediaWorking(){return typeof hasAutoMedia==="function"&&typeof mediaBusy!=="undefined"&&mediaBusy}function buttons(){const autoBusy=mediaWorking(),ready=clips.length>0&&!busy&&!running&&!autoBusy;$("speak").disabled=busy||running||autoBusy||!$("script").value.trim()||!voiceAllowed();$("sample").disabled=busy||running||autoBusy||!voiceAllowed();$("cancelVoice").hidden=!voiceBusy;$("play").disabled=!ready;$("render").disabled=!ready||!$("verified").checked||(visual&&!$("rights").checked)||(typeof autoMediaApproved==="function"&&!autoMediaApproved());$("stop").disabled=!running;for(const id of ["title","script","format","voice","quality","speed","modelTerms","media","audio","subs","rights","verified","manual","remove"])$(id).disabled=busy||running||autoBusy||(id==="remove"&&!visual);$("refresh").disabled=busy||running||autoBusy;$("movaPanel").hidden=!voiceIsMova();$("supertonicTerms").hidden=voiceIsMova();$("supertonicHint").hidden=voiceIsMova();$("voiceControls").hidden=voiceIsMova();
+function mediaWorking(){return typeof hasAutoMedia==="function"&&typeof mediaBusy!=="undefined"&&mediaBusy}function buttons(){const autoBusy=mediaWorking(),ready=clips.length>0&&!busy&&!running&&!autoBusy;$("speak").disabled=busy||running||autoBusy||!$("script").value.trim()||!voiceAllowed();$("sample").disabled=busy||running||autoBusy||!voiceAllowed();$("cancelVoice").hidden=!voiceBusy;$("play").disabled=!ready;$("render").disabled=!ready||!$("verified").checked||(visual&&!$("rights").checked)||(typeof autoMediaApproved==="function"&&!autoMediaApproved());$("stop").disabled=!running;for(const id of ["title","script","format","voice","quality","speed","modelTerms","media","audio","subs","rights","verified","manual","remove"])$(id).disabled=busy||running||autoBusy||(id==="remove"&&!visual);$("refresh").disabled=busy||running||autoBusy;$("movaPanel").hidden=!voiceIsMova();$("elevenPanel").hidden=!voiceIsEleven();$("supertonicTerms").hidden=voiceIsMova()||voiceIsEleven();$("supertonicHint").hidden=voiceIsMova()||voiceIsEleven();$("voiceControls").hidden=voiceIsMova()||voiceIsEleven();$("elevenCheck").disabled=busy||running||autoBusy||elevenChecking;
 for(const id of ["movaToken","movaCheck"])$(id).disabled=busy||running||autoBusy||movaChecking;
 $("movaCheck").disabled||=!$("movaToken").value.trim();
-$("voice").disabled||=movaChecking||movaCancelling;
+$("voice").disabled||=movaChecking||movaCancelling||elevenChecking;
 $("movaToken").disabled||=movaCancelling;
 $("movaCheck").disabled||=movaCancelling;
 $("movaCancel").disabled=movaChecking||movaCancelling||running||!$("movaToken").value.trim();
@@ -47,7 +49,7 @@ async function context(){if(!audioCtx)audioCtx=new (window.AudioContext||window.
 function loadFeed(){ $("feedstatus").textContent="Завантаження…";fetch("/api/news",{cache:"no-store"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Стрічка недоступна");news=d.items||[];$("feedstatus").textContent=news.length?news.length+" доступних новин":"Поки немає матеріалів для відео.";showFeed()}).catch(e=>{$("feedstatus").textContent=e.message;news=[];showFeed()})}
 function showFeed(){const q=$("search").value.toLocaleLowerCase("uk");$("feed").replaceChildren();for(const n of news.filter(i=>(i.title+" "+i.body).toLocaleLowerCase("uk").includes(q))){const b=document.createElement("button");b.className="news"+(selected?.id===n.id?" selected":"");const s=document.createElement("small");s.textContent=n.category+(n.sent?" · "+new Date(n.sent*1000).toLocaleTimeString("uk-UA",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/Kyiv"}):"");b.append(s,document.createTextNode(n.title));b.onclick=()=>{if(busy||running||mediaWorking())return;selected=n;$("title").value=n.title;$("script").value=(n.title+". "+n.body).slice(0,1800);edit();showFeed()};$("feed").append(b)}}
 $("refresh").onclick=loadFeed;$("search").oninput=showFeed;$("manual").onclick=()=>{if(busy||running||mediaWorking())return;selected=null;$("title").value="";$("script").value="";edit();showFeed();$("title").focus()};
-$("title").oninput=()=>{$("verified").checked=false;resetOutput();draw(0);buttons()};$("script").oninput=edit;$("voice").onchange=resetAudio;$("quality").onchange=resetAudio;$("speed").onchange=resetAudio;$("modelTerms").onchange=buttons;$("format").onchange=()=>{[canvas.width,canvas.height]=$("format").value==="wide"?[1280,720]:[720,1280];resetOutput();draw(0)};$("subs").onchange=()=>{resetOutput();draw(0)};for(const id of ["rights","verified"])$(id).onchange=buttons;
+$("title").oninput=()=>{$("verified").checked=false;resetOutput();draw(0);buttons()};$("script").oninput=edit;$("voice").onchange=()=>{resetAudio();if(voiceIsEleven())void checkEleven()};$("quality").onchange=resetAudio;$("speed").onchange=resetAudio;$("modelTerms").onchange=buttons;$("format").onchange=()=>{[canvas.width,canvas.height]=$("format").value==="wide"?[1280,720]:[720,1280];resetOutput();draw(0)};$("subs").onchange=()=>{resetOutput();draw(0)};for(const id of ["rights","verified"])$(id).onchange=buttons;
 function stopWorker(reason="Скасовано."){
  if(worker)worker.terminate();worker=null;
  const p=workerPending;workerPending=null;if(p)p.reject(new Error(reason));
@@ -127,7 +129,33 @@ async function synthesizeMova(parts){
  }catch(e){if(controller.signal.aborted)throw Error("Очікування припинено. Termux може ще завершувати поточний фрагмент.");if(e instanceof TypeError){movaReady=false;$("movaStatus").textContent="Підключення втрачено. Перевір Termux.";throw Error("Локальний міст недоступний. Перевір Termux і дозвіл Chrome.")}throw e}
  finally{movaController=null}
 }
+async function checkEleven(){
+ if(elevenChecking||busy||running||mediaWorking())return;
+ elevenChecking=true;elevenReady=false;buttons();$("elevenStatus").textContent="Перевіряю конфігурацію…";
+ const c=new AbortController(),t=setTimeout(()=>c.abort(),10000);
+ try{const r=await fetch("/api/speak",{cache:"no-store",signal:c.signal});const d=await r.json();if(!r.ok)throw Error("Конфігурація недоступна.");
+ elevenReady=d.enabled===true;$("elevenStatus").textContent=elevenReady?"Налаштовано · Макс Цукренко. Доступ до голосу перевіриться при генерації.":"ElevenLabs не активовано редакцією.";
+ }catch(e){$("elevenStatus").textContent="Не вдалося перевірити конфігурацію."}finally{clearTimeout(t);elevenChecking=false;buttons()}
+}
+$("elevenCheck").onclick=checkEleven;
+async function synthesizeEleven(parts){
+ const ac=await context(),out=[],controller=new AbortController();elevenController=controller;
+ try{for(let i=0;i<parts.length;i++){
+  const start=Date.now(),label="Макс Цукренко · фрагмент "+(i+1)+" з "+parts.length;
+  const update=()=>task("Озвучення",100*i/parts.length,label+" · очікування "+clock((Date.now()-start)/1000));
+  say(label);update();const timer=setInterval(update,1000),timeout=setTimeout(()=>controller.abort(),55000);
+  try{const r=await fetch("/api/speak",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:parts[i]}),signal:controller.signal,cache:"no-store"});
+   if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===503)elevenReady=false;throw Error(d.error||"Помилка ElevenLabs.")}
+   const b=await ac.decodeAudioData(await r.arrayBuffer());if(controller.signal.aborted)throw Error("Скасовано.");
+   const samples=new Float32Array(b.length+(i<parts.length-1?Math.round(b.sampleRate*.08):0));samples.set(b.getChannelData(0));out.push({samples,sampleRate:b.sampleRate});
+   task("Озвучення",100*(i+1)/parts.length,"Готово "+(i+1)+" з "+parts.length+" фрагментів");
+  }finally{clearInterval(timer);clearTimeout(timeout)}
+ }return {clips:out,backend:"ElevenLabs · Макс Цукренко"};
+ }catch(e){if(controller.signal.aborted)throw Error("Очікування припинено. Надісланий фрагмент міг витратити кредити.");throw e}finally{elevenController=null}
+}
+window.addEventListener("pagehide",()=>elevenController?.abort());
 function synthesize(parts){
+ if(voiceIsEleven())return synthesizeEleven(parts);
  if(voiceIsMova())return synthesizeMova(parts);
  return new Promise((resolve,reject)=>{
   try{const engine=workerInstance(),id=++workerSeq;workerPending={id,resolve,reject};
@@ -138,10 +166,10 @@ function synthesize(parts){
 function toBuffers(ac,result){
  return result.clips.map(c=>{const b=ac.createBuffer(1,c.samples.length,c.sampleRate);b.copyToChannel(c.samples,0);return b});
 }
-$("cancelVoice").onclick=()=>{if(voiceIsMova()&&movaController)void cancelMova();else stopWorker();if(sampleSource){try{sampleSource.stop()}catch{}sampleSource=null}if(sampleStop){sampleStop();sampleStop=null}};
+$("cancelVoice").onclick=()=>{if(voiceIsEleven()&&elevenController)elevenController.abort();else if(voiceIsMova()&&movaController)void cancelMova();else stopWorker();if(sampleSource){try{sampleSource.stop()}catch{}sampleSource=null}if(sampleStop){sampleStop();sampleStop=null}};
 $("sample").onclick=async()=>{
  if(busy||running||!voiceAllowed())return;
- busy=true;voiceBusy=true;buttons();say("Завантажую модель для прослуховування…");task("Підготовка голосу",null,"Підключення локальної моделі…");
+ busy=true;voiceBusy=true;buttons();say(voiceIsEleven()?"Готую хмарне озвучення…":"Завантажую модель для прослуховування…");task("Підготовка голосу",null,voiceIsEleven()?"Підключення ElevenLabs…":"Підключення локальної моделі…");
  try{const ac=await context();const result=await synthesize(["Вітаю! Ви дивитесь Next Update. Найважливіші новини України та світу — українською мовою."]);
   const [buffer]=toBuffers(ac,result);await ac.resume();sampleSource=ac.createBufferSource();sampleSource.buffer=buffer;sampleSource.connect(ac.destination);say("Прослуховування голосу "+voiceName()+".");task("Голос готовий",100,"Прослуховування "+voiceName(),"done");
   await new Promise(resolve=>{sampleStop=resolve;sampleSource.onended=resolve;sampleSource.start()});
@@ -152,7 +180,7 @@ $("speak").onclick=async()=>{
  if(busy||running||!voiceAllowed())return;
  const parts=split($("script").value);
  if(!parts.length||parts.length>30||parts.some(s=>s.length>350)){say("Скороти сценарій або поділи довгі речення.");return}
- resetAudio();busy=true;voiceBusy=true;buttons();state("Озвучення…");say("Перший запуск може потребувати кілька хвилин. Не закривай вкладку.");task("Підготовка озвучення",null,"Підключення локальної моделі…");
+ resetAudio();busy=true;voiceBusy=true;buttons();state("Озвучення…");say(voiceIsEleven()?"Генерую хмарне озвучення. Не закривай вкладку.":"Перший запуск може потребувати кілька хвилин. Не закривай вкладку.");task("Підготовка озвучення",null,voiceIsEleven()?"Підключення ElevenLabs…":"Підключення локальної моделі…");
  try{const ac=await context(),result=await synthesize(parts);clips=toBuffers(ac,result);segments=parts;total=clips.reduce((n,x)=>n+x.duration,0);$("duration").textContent=clock(total);state("Озвучено");say("Озвучення готове · "+result.backend.toUpperCase()+". Можна переглянути та створити відео.");task("Озвучення готове",100,"Тривалість: "+clock(total)+" · "+result.backend.toUpperCase(),"done")}
  catch(e){resetAudio();say(e.message);taskError(e.message)}finally{busy=false;voiceBusy=false;buttons();draw(0)}
 };
