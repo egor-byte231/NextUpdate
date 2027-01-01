@@ -65,7 +65,7 @@ function historySaveCurrentImpl(extraKind=null,extraFile=null){
  const project={id,title,script:$("script").value,updatedAt:Date.now(),format:$("format").value,style:$("videoStyle").value,quality:$("exportQuality").value,mode:$("mediaMode").value,subs:$("subs").checked,verified:$("verified").checked,rights:$("rights").checked,review:$("mediaReview").checked,segments:[...segments],durations:audio?.durations||[],duration:timelineDuration(),voice:voiceName(),voiceId:$("voice").value,sceneCount:sceneData.length};
  const fileList=[...(audio?[["audio",audio]]:[]),...(credits?[["credits",credits]]:[]),...(extraKind&&extraFile?[[extraKind,extraFile]]:[])];
  const snapshot=Promise.all([mediaSnapshot,visualSnapshot]);snapshot.catch(()=>{});
- const work=async()=>{try{const [scenes,ownVisual]=await snapshot;const db=await historyOpen(),existing=await historyGet("projects",id),available={...(existing?.available||{})};for(const [kind,f] of fileList)available[kind]={name:f.name,size:f.blob.size,quality:f.quality||null,verifiedDuration:f.verifiedDuration||null,exportVersion:f.exportVersion||null};const tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").put({...project,createdAt:existing?.createdAt||project.updatedAt,scenes,ownVisual:ownVisual?.blob?ownVisual:null,available});for(const [kind,f] of fileList)tx.objectStore("files").put({key:id+":"+kind,project:id,kind,...f});await done;const missing=scenes.filter(s=>s.missing).length+(ownVisual?.missing?1:0);historyMessage(missing?"Готові файли збережено. Не вдалося зберегти "+missing+" вихідних кадрів.":"Збережено в історії на цьому пристрої.");return true}catch(e){historyMessage("Не вдалося зберегти історію: "+(e?.name==="QuotaExceededError"?"бракує місця в браузері":e.message||"сховище недоступне")+". Завантаж готові файли.");return false}};
+ const work=async()=>{try{const [scenes,ownVisual]=await snapshot;const db=await historyOpen(),existing=await historyGet("projects",id),available={...(existing?.available||{})};for(const [kind,f] of fileList)available[kind]={name:f.name,size:f.blob.size,quality:f.quality||null,verifiedDuration:f.verifiedDuration||null,exportVersion:f.exportVersion||null};const tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").put({...project,createdAt:existing?.createdAt||project.updatedAt,scenes,ownVisual:ownVisual?.blob?ownVisual:null,available});for(const [kind,f] of fileList)tx.objectStore("files").put({key:id+":"+kind,project:id,kind,...f});await done;if(typeof refreshMontageAudio==="function")void refreshMontageAudio();const missing=scenes.filter(s=>s.missing).length+(ownVisual?.missing?1:0);historyMessage(missing?"Готові файли збережено. Не вдалося зберегти "+missing+" вихідних кадрів.":"Збережено в історії на цьому пристрої.");return true}catch(e){historyMessage("Не вдалося зберегти історію: "+(e?.name==="QuotaExceededError"?"бракує місця в браузері":e.message||"сховище недоступне")+". Завантаж готові файли.");return false}};
  const result=historyQueue.then(work,work);historyQueue=result;return result;
 }
 async function historyRestore(id){
@@ -92,12 +92,60 @@ async function historyRender(){
    else if(kind!=="credits")actions.append(historyButton("Створити заново · "+historyNames[kind],()=>historyRestore(p.id)));
   }else if(kind!=="credits")actions.append(historyButton("Відкрити для створення · "+historyNames[kind],()=>historyRestore(p.id)))
  }
- actions.append(historyButton("Відкрити монтаж",()=>historyRestore(p.id)),historyButton("Видалити",async()=>{if(!confirm("Видалити цей монтаж і його файли з історії?"))return;try{const db=await historyOpen(),tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").delete(p.id);const files=tx.objectStore("files");for(const kind of Object.keys(historyNames))files.delete(p.id+":"+kind);await done;if(historyId===p.id)historyNewProject();await historyRender()}catch(e){historyMessage(e.message)}},"delete-history"));card.append(h,info,actions);list.append(card)}
+ actions.append(historyButton("Відкрити монтаж",()=>historyRestore(p.id)),historyButton("Видалити",async()=>{if(!confirm("Видалити цей монтаж і його файли з історії?"))return;try{const db=await historyOpen(),tx=db.transaction(["projects","files"],"readwrite"),done=txDone(tx);tx.objectStore("projects").delete(p.id);const files=tx.objectStore("files");for(const kind of Object.keys(historyNames))files.delete(p.id+":"+kind);await done;if(historyId===p.id)historyNewProject();void refreshMontageAudio();await historyRender()}catch(e){historyMessage(e.message)}},"delete-history"));card.append(h,info,actions);list.append(card)}
  }catch(e){$("historyStatus").textContent="Історія недоступна: "+e.message}
 }
 function showStudioTab(showHistory){$("editorView").hidden=showHistory;$("historyView").hidden=!showHistory;$("editorTab").setAttribute("aria-selected",String(!showHistory));$("historyTab").setAttribute("aria-selected",String(showHistory));if(showHistory)void historyRender();else{historyRenderVersion++;for(const url of historyViewLinks)releaseDownloadURL(url);historyViewLinks=[];$("historyList").replaceChildren()}}
+// Audio can be imported independently of the original project and its visual montage.
+let montageAudioListVersion=0,montageAudioCount=0,montageAudioLoading=false;
+async function refreshMontageAudio(){
+ const select=$("montageAudioHistory");if(!select)return;
+ const version=++montageAudioListVersion;montageAudioLoading=true;updateHistoryControls();
+ try{
+  const rows=(await historyAll()).filter(p=>p.available?.audio?.size>0).sort((a,b)=>b.updatedAt-a.updatedAt);
+  if(version!==montageAudioListVersion)return;
+  select.replaceChildren();
+  const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent=rows.length?"Вибрати з історії · "+rows.length+" записів":"В історії поки немає аудіо";select.append(placeholder);
+  for(const p of rows){const o=document.createElement("option");o.value=p.id;o.textContent=(p.title||"Без назви")+" · "+clock(p.duration||0)+" · "+new Date(p.updatedAt).toLocaleString("uk-UA",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});select.append(o)}
+  montageAudioCount=rows.length;
+ }catch(e){if(version!==montageAudioListVersion)return;select.replaceChildren();const o=document.createElement("option");o.value="";o.textContent="Не вдалося прочитати історію";select.append(o);montageAudioCount=0}
+ finally{if(version===montageAudioListVersion){montageAudioLoading=false;updateHistoryControls()}}
+}
+function splitStoredAudio(ac,buf,durations){
+ if(!Array.isArray(durations)||!durations.length||durations.some(n=>!Number.isFinite(n)||n<=0)||Math.abs(durations.reduce((a,b)=>a+b,0)-buf.duration)>.15)return null;
+ const result=[];let cursor=0;
+ for(let i=0;i<durations.length;i++){
+  const end=i===durations.length-1?buf.length:Math.min(buf.length,cursor+Math.round(durations[i]*buf.sampleRate));
+  if(end<=cursor)return null;
+  const b=ac.createBuffer(buf.numberOfChannels,end-cursor,buf.sampleRate);
+  for(let c=0;c<buf.numberOfChannels;c++)b.copyToChannel(buf.getChannelData(c).subarray(cursor,end),c);
+  result.push(b);cursor=end
+ }return result
+}
+async function useMontageHistoryAudio(id){
+ if(!id||busy||running||mediaWorking())return false;
+ busy=true;buttons();task("Підключення озвучення",null,"Відкриваю збережений аудіозапис…");
+ try{
+  const ac=await context(),p=await historyGet("projects",id),f=await historyGet("files",id+":audio");
+  if(!p||!f?.blob?.size)throw Error("Збережений аудіофайл відсутній.");
+  const script=$("script").value.trim(),saved=String(p.script||"").trim(),useSavedScript=!script&&Boolean(saved),same=useSavedScript||Boolean(script&&script===saved);
+  if(!same&&!confirm("Цей запис належить іншому сценарію. Використати його з поточним текстом? Субтитри буде вимкнено, а час кадрів розраховано приблизно.")){task("Підключення скасовано",0,"Поточне озвучення не змінено.","done");return false}
+  const buf=await ac.decodeAudioData(await f.blob.arrayBuffer());if(!Number.isFinite(buf.duration)||buf.duration<=0)throw Error("Некоректна тривалість аудіо.");
+  const expected=split(useSavedScript?saved:script),align=same&&Array.isArray(p.segments)&&p.segments.length===expected.length&&p.segments.every((v,i)=>v===expected[i]);
+  const restored=align?splitStoredAudio(ac,buf,f.durations||p.durations):null,subtitles=$("subs").checked;
+  historyNewProject();if(useSavedScript){$("script").value=p.script;if(!$("title").value.trim())$("title").value=p.title||"";edit()}
+  resetAudio();clips=restored||[buf];segments=restored?[...p.segments]:[""];total=clips.reduce((n,x)=>n+x.duration,0);actualVoice="З історії · "+(p.voice||p.title||"Озвучення");
+  $("subs").checked=Boolean(restored&&subtitles);$("duration").textContent=clock(total);
+  historyAudio={blob:f.blob,name:historyFilename($("title").value,"audio",f.blob),durations:clips.map(c=>c.duration)};
+  state("Озвучено");task("Озвучення підключено",100,clock(total)+" · "+p.title,"done");say(restored?"Аудіо з історії готове. Таймінг фраз збережено.":"Аудіо з історії готове. Субтитри вимкнено; таймінг сцен приблизний.");
+  void historySaveCurrent();return true
+ }catch(e){taskError(e.message);say(e.message);return false}
+ finally{busy=false;buttons();draw(0);if($("montageAudioHistory"))$("montageAudioHistory").value=""}
+}
 function updateHistoryControls(){
- const locked=busy||running||mediaWorking(),hasContent=Boolean(clips.length||$("script").value.trim()||visual||hasAutoMedia());
+ const locked=busy||running||mediaWorking();
+ if($("montageAudioHistory")){$("montageAudioHistory").disabled=locked||montageAudioLoading||!montageAudioCount;$("montageAudioRefresh").disabled=locked||montageAudioLoading;$("montageAudioFile").disabled=locked;$("montageAudioStatus").textContent=clips.length?"Вибрано: "+voiceName()+" · "+clock(total):"Озвучення ще не вибрано. Монтаж можна зробити без звуку."}
+ const hasContent=Boolean(clips.length||$("script").value.trim()||visual||hasAutoMedia());
  for(const key of ["exportAudio","renderAudio"])$(key).disabled=locked||!clips.length;
  for(const key of ["exportSilent","renderSilent"])$(key).disabled=locked||!hasContent;
  $("exportVoiced").disabled=locked||!clips.length;$("render").disabled=locked||!clips.length;$("exportRequirements").textContent=locked?(exportSession?"Створення відеофайлу · завантаження Chrome почнеться після готовності.":"Зачекай завершення поточної операції."):!hasContent?"Додай сценарій або медіа.":!clips.length?"Озвучки ще немає. Відео без аудіо можна створити зараз.":"Усі три формати доступні. Перед експортом потрібно підтвердити факти та права на матеріали.";$("exportQuality").disabled=locked;$("historyTab").disabled=locked;$("editorTab").disabled=locked;
@@ -118,5 +166,6 @@ $("editorTab").onclick=()=>showStudioTab(false);$("historyTab").onclick=()=>show
 for(const id of ["exportAudio","renderAudio"])$(id).onclick=()=>requestExport("audio");for(const id of ["exportSilent","renderSilent"])$(id).onclick=()=>requestExport("silent");for(const id of ["exportVoiced","render"])$(id).onclick=()=>requestExport("voiced");
 $("exportQuality").onchange=()=>{historyInvalidateOutput();buttons()};
 updateHistoryControls();
+if($("montageAudioHistory")){$("montageAudioHistory").onchange=()=>{const id=$("montageAudioHistory").value;if(id)void useMontageHistoryAudio(id)};$("montageAudioRefresh").onclick=()=>refreshMontageAudio();void refreshMontageAudio()}
 
 for(const id of ["download","mediaCredits"]){const a=$(id);a.addEventListener("click",()=>{if(a.href.startsWith("blob:"))markDownload(a.href);$("downloadStatus").textContent="Запит на завантаження передано Chrome. Перевір розділ «Завантаження» браузера."})}
