@@ -42,6 +42,8 @@ function edit(){ $("count").textContent=$("script").value.length+" / 1800";$("ve
 function split(s){const out=[];for(const sentence of (s.trim().match(/[^.!?…\n]+[.!?…]*|[^\n]+/gu)||[])){let words=sentence.trim().split(/\s+/),line="";for(const word of words){if(line&&line.length+word.length>135){out.push(line);line=""}line+=(line?" ":"")+word}if(line)out.push(line)}return out}
 function textLines(t,max,w,weight,size){ctx.font=weight+" "+size+"px system-ui, sans-serif";const lines=[];let line="";for(const word of String(t).split(/\s+/)){const n=line?line+" "+word:word;if(ctx.measureText(n).width>w&&line){lines.push(line);line=word}else line=n}if(line)lines.push(line);if(lines.length>max){lines.length=max;let l=lines[max-1];while(ctx.measureText(l+"…").width>w&&l.length)l=l.slice(0,-1);lines[max-1]=l+"…"}return lines}
 function paintText(t,x,y,w,size,max,color,weight=700,step=1.16){const lines=textLines(t,max,w,weight,size);ctx.fillStyle=color;for(let i=0;i<lines.length;i++)ctx.fillText(lines[i],x,y+i*size*step);return lines.length*size*step}
+function easeText(t,d=.65){const x=Math.max(0,Math.min(1,t/d));return x*x*(3-2*x)}
+function enterText(t,offset=22){const a=running?easeText(t):1;ctx.save();ctx.globalAlpha*=a;ctx.translate(0,offset*(1-a));return a}
 function cover(img,x,y,w,h){const iw=img.videoWidth||img.naturalWidth,ih=img.videoHeight||img.naturalHeight;if(!iw||!ih)return;const ratio=Math.max(w/iw,h/ih),sw=w/ratio,sh=h/ratio;ctx.drawImage(img,(iw-sw)/2,(ih-sh)/2,sw,sh,x,y,w,h)}
 function estimateParts(){return split($("script").value).map(text=>({text,duration:Math.max(1.6,text.trim().split(/\s+/).length*60/145)}))}
 function timelineDuration(){return total||estimateParts().reduce((n,x)=>n+x.duration,0)||((visual?.duration>0&&Number.isFinite(visual.duration))?Math.min(180,visual.duration):5)}
@@ -50,7 +52,7 @@ function captionAt(t){if(!clips.length)return timedCaption(t).text;let p=0;for(l
 function drawClassic(t=0){const w=canvas.width,h=canvas.height,vertical=h>w,p=vertical?42:52,scale=vertical?1:1.04;ctx.clearRect(0,0,w,h);ctx.fillStyle="#101216";ctx.fillRect(0,0,w,h);
 let g=ctx.createLinearGradient(0,0,w,h);g.addColorStop(0,"#262b34");g.addColorStop(1,"#121418");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);const sceneInfo=!visual&&typeof drawAutoBackdrop==="function"?drawAutoBackdrop(t,w,h):null;if(sceneInfo?.scene.asset){}else if(visual){const area=vertical?h*.51:h*.7;cover(visual,0,0,w,area);const fade=ctx.createLinearGradient(0,0,0,area);fade.addColorStop(0,"#10121699");fade.addColorStop(.6,"#10121600");fade.addColorStop(1,"#101216");ctx.fillStyle=fade;ctx.fillRect(0,0,w,area)}else{ctx.save();ctx.translate(w*.76,h*.28);ctx.rotate(-.16);ctx.strokeStyle="#ff79572b";ctx.lineWidth=2;for(let i=0;i<7;i++){const a=80+i*47;ctx.strokeRect(-a/2,-a/2,a,a)}ctx.restore();ctx.strokeStyle="#ffffff0a";for(let i=0;i<w;i+=48){ctx.beginPath();ctx.moveTo(i,0);ctx.lineTo(i,h);ctx.stroke()}ctx.font="900 "+(vertical?240:290)+"px system-ui";ctx.fillStyle="#ff79571b";ctx.fillText("↗",w*.38,h*.38)}
 ctx.fillStyle="#ff7957";ctx.fillRect(p,36,33,33);ctx.fillStyle="#131518";ctx.font="900 26px system-ui";ctx.fillText("↗",p+4,62);ctx.fillStyle="#fff";ctx.font="800 25px system-ui";ctx.fillText("NEXT UPDATE",p+45,61);
-let headerY=vertical?h*.49:h*.31;ctx.fillStyle="#ff7957";ctx.font="750 18px system-ui";ctx.fillText((selected?.category||"НОВИНИ").toLocaleUpperCase("uk"),p,headerY-20);const baseTitle=$("title").value.trim()||"Заголовок новини";const title=sceneInfo&&sceneInfo.ix>0?sceneInfo.scene.text.split(/\s+/).slice(0,10).join(" ")+(sceneInfo.scene.text.split(/\s+/).length>10?"…":""):baseTitle;const entrance=running?Math.min(1,(sceneInfo?.local??t)/.38):1;ctx.save();ctx.globalAlpha=.35+.65*entrance;ctx.translate(0,14*(1-entrance));paintText(title,p,headerY+34,w-p*2,44,vertical?5:3,"#f8f6f2",800);ctx.restore();
+let headerY=vertical?h*.49:h*.31;enterText(sceneInfo?.local??t);ctx.fillStyle="#ff7957";ctx.font="750 18px system-ui";ctx.fillText((selected?.category||"НОВИНИ").toLocaleUpperCase("uk"),p,headerY-20);const baseTitle=$("title").value.trim()||"Заголовок новини";const title=sceneInfo&&sceneInfo.ix>0?sceneInfo.scene.text.split(/\s+/).slice(0,10).join(" ")+(sceneInfo.scene.text.split(/\s+/).length>10?"…":""):baseTitle;paintText(title,p,headerY+34,w-p*2,44,vertical?5:3,"#f8f6f2",800);ctx.restore();
 if($("subs").checked){const cap=captionAt(t)||(!clips.length?$("script").value.trim().split(/\s+/).slice(0,12).join(" "):"");if(cap){let size=vertical?34:29;const lines=textLines(cap,vertical?4:3,w-2*p-28,700,size);const boxH=lines.length*size*1.22+30;const y=h-100-boxH;ctx.fillStyle="#08090cdd";ctx.fillRect(p-7,y,w-2*p+14,boxH);ctx.fillStyle="#ff7957";ctx.fillRect(p-7,y,4,boxH);paintText(cap,p+10,y+size+4,w-2*p-28,size,vertical?4:3,"#fff",700,1.22)}}
 ctx.fillStyle="#ff7957";ctx.fillRect(p,h-50,Math.max(3,(w-2*p)*(Math.min(1,t/timelineDuration()))),4);ctx.fillStyle="#a5a9b0";ctx.font="600 17px system-ui";ctx.fillText("nextupdate-b0q.pages.dev",p,h-20)}
 // Short-form original layout: full-bleed footage, short captions, limited overlays.
@@ -68,11 +70,15 @@ function drawShort(t=0){
   const g=ctx.createLinearGradient(0,0,w,h);g.addColorStop(0,"#202a35");g.addColorStop(.55,"#151a22");g.addColorStop(1,"#101217");ctx.fillStyle=g;ctx.fillRect(0,0,w,h);
   ctx.strokeStyle="#ff79572b";ctx.lineWidth=2;const shift=(t*18)%60;for(let x=-h;x<w+h;x+=60){ctx.beginPath();ctx.moveTo(x+shift,0);ctx.lineTo(x-h*.45+shift,h);ctx.stroke()}
   const excerpt=(info?.scene.text||$("title").value||"").split(/\s+/).slice(0,10).join(" ");
-  ctx.fillStyle="#ff7957";ctx.fillRect(p,h*.28,56,6);paintText(excerpt,p,h*.28+65,w-2*p,vertical?52:45,4,"#fff",850,1.08);
+  enterText(info?.local??t,28);ctx.fillStyle="#ff7957";ctx.fillRect(p,h*.28,56,6);paintText(excerpt,p,h*.28+65,w-2*p,vertical?52:45,4,"#fff",850,1.08);ctx.restore();
  }
  let fade=ctx.createLinearGradient(0,0,0,h);fade.addColorStop(0,"#0009");fade.addColorStop(.16,"#0000");fade.addColorStop(.52,"#0000");fade.addColorStop(1,"#000b");ctx.fillStyle=fade;ctx.fillRect(0,0,w,h);
  ctx.fillStyle="#ff7957";ctx.fillRect(p,36,32,32);ctx.fillStyle="#141619";ctx.font="900 25px system-ui";ctx.fillText("↗",p+4,61);ctx.fillStyle="#fff";ctx.font="800 25px system-ui";ctx.fillText("NEXT UPDATE",p+44,61);
- if(t<3&&$("title").value.trim()&&(visual||info?.scene.asset)){ctx.save();ctx.globalAlpha=Math.min(1,(3-t)*2);const title=$("title").value.trim(),size=vertical?40:36;ctx.shadowColor="#000";ctx.shadowBlur=6;paintText(title,p,vertical?130:116,w-2*p,size,3,"#fff",850,1.1);ctx.restore()}
+ if(t<3&&$("title").value.trim()&&(visual||info?.scene.asset)){enterText(t,25);ctx.globalAlpha*=running?easeText(3-t,.55):1;const title=$("title").value.trim(),size=vertical?40:36;ctx.shadowColor="#000";ctx.shadowBlur=6;paintText(title,p,vertical?130:116,w-2*p,size,3,"#fff",850,1.1);ctx.restore()}
+ if(info?.scene.asset&&info.ix>0&&info.local<Math.min(2.8,info.duration)&&running){
+  const window=Math.min(2.8,info.duration),excerpt=info.scene.text.split(/\s+/).slice(0,8).join(" ")+(info.scene.text.split(/\s+/).length>8?"…":"");
+  enterText(info.local,22);ctx.globalAlpha*=easeText(window-info.local,.45);ctx.shadowColor="#000";ctx.shadowBlur=7;ctx.fillStyle="#ff7957";ctx.fillRect(p,104,40,4);paintText(excerpt,p,vertical?160:154,w-2*p,vertical?35:32,2,"#fff",800,1.12);ctx.restore();
+ }
  if($("subs").checked){const cap=activeCaption(t);if(cap){
   const size=vertical?44:37,max=w-2*p-24,space=10;ctx.font="850 "+size+"px system-ui";
   const lines=[];let line=[],lineW=0;for(let j=0;j<cap.words.length;j++){const word=cap.words[j],ww=ctx.measureText(word).width;if(line.length&&lineW+space+ww>max){lines.push(line);line=[];lineW=0}line.push({word,ww,j});lineW+=ww+(line.length>1?space:0)}if(line.length)lines.push(line);
@@ -81,7 +87,7 @@ function drawShort(t=0){
    for(const word of l){ctx.fillStyle=word.j===cap.current?"#ff9b72":"#fff";ctx.fillText(word.word,x,y);x+=word.ww+space}
   }
  }}
- if(info?.scene.asset){const item=info.scene.choices[info.scene.selected];const credit="ІЛЮСТРАТИВНІ КАДРИ · "+(item?.author||item?.source||"Власний матеріал")+" · "+(item?.license||"");ctx.fillStyle="#ffffffd6";ctx.font="500 15px system-ui";ctx.fillText(credit.slice(0,110),p,h-70,w-2*p)}
+ if(info?.scene.asset){const item=info.scene.choices[info.scene.selected];const credit=(info.scene.contextual?"АРХІВНІ ІЛЮСТРАТИВНІ КАДРИ · ":"ІЛЮСТРАТИВНІ КАДРИ · ")+(item?.author||item?.source||"Власний матеріал")+" · "+(item?.license||"");ctx.fillStyle="#ffffffd6";ctx.font="500 15px system-ui";ctx.fillText(credit.slice(0,110),p,h-70,w-2*p)}
  ctx.fillStyle="#ffffff35";ctx.fillRect(p,h-34,w-2*p,3);ctx.fillStyle="#ff7957";ctx.fillRect(p,h-34,(w-2*p)*(Math.min(1,t/timelineDuration())),3);
 }
 function draw(t=0){if($("videoStyle")?.value==="classic")drawClassic(t);else drawShort(t)}
