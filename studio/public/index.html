@@ -1,4 +1,4 @@
-<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#141619"><title>Next Update Studio</title><link rel="stylesheet" href="/styles.css"><script defer src="/video-finalize.js"></script><script defer src="/audio-mux.js"></script><script defer src="/studio.js"></script><script defer src="/media-visual-check.js"></script><script defer src="/media-editor.js?v=motion1"></script><script defer src="/history.js"></script><script defer src="/remote-render.js?v=motion1"></script><script defer src="/ad-studio.js?v=1"></script></head><body>
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#141619"><title>Next Update Studio</title><link rel="stylesheet" href="/styles.css"><script defer src="/video-finalize.js"></script><script defer src="/audio-mux.js"></script><script defer src="/studio.js"></script><script defer src="/media-visual-check.js"></script><script defer src="/media-editor.js?v=motion1"></script><script defer src="/history.js"></script><script defer src="/remote-render.js?v=motion1"></script><script defer src="/ad-scroll.js?v=1"></script><script defer src="/ad-voice.js?v=1"></script><script defer src="/ad-studio.js?v=3"></script></head><body>
 <header><a class="brand" href="/"><span class="logo">↗</span> Next Update <span class="studio">STUDIO</span></a><a class="site" href="https://nextupdate-b0q.pages.dev/" target="_blank" rel="noopener">Новинний сайт ↗</a></header>
 <main><nav class="studio-tabs" aria-label="Розділи студії"><button id="editorTab" aria-selected="true">Монтаж</button><button id="adTab" aria-selected="false">Реклама</button><button id="historyTab" aria-selected="false">Історія</button></nav><div id="editorView"><div class="top"><div><p class="eyebrow">ВІДЕОРЕДАКЦІЯ</p><h1>Створити відео</h1></div><div class="pill" id="state">Чернетка</div></div>
 <section id="taskbar" class="taskbar" hidden aria-label="Прогрес завдання"><div class="taskhead"><strong id="taskstage">Підготовка</strong><span id="taskpercent">…</span></div><progress id="taskprogress" max="100" aria-label="Прогрес поточного етапу"></progress><p id="taskdetail" role="status" aria-live="polite"></p><div class="taskfoot"><span id="taskelapsed"></span><button id="cancelMedia" class="small" hidden>Зупинити монтаж</button></div></section><div class="work"><aside class="panel library"><div class="heading"><h2>Стрічка новин</h2><button id="refresh" class="small" title="Оновити">↻</button></div><input id="search" placeholder="Пошук новини" aria-label="Пошук новини"><p id="feedstatus" class="muted" role="status">Завантаження…</p><div id="feed"></div><button id="manual" class="outline full">＋ Власний сценарій</button></aside>
@@ -12,7 +12,10 @@
 <label for="adMedia">Екран смартфона</label>
 <label class="ad-drop"><span>Додати запис екрана або скриншот</span><input id="adMedia" type="file" accept="image/*,video/*"></label>
 <div class="ad-file-row"><p class="helper" id="adMediaStatus">Без файлу доступний демонстраційний макет.</p><button id="adRemoveMedia" class="small" type="button" disabled>Прибрати</button></div>
-<p class="helper">Відкрий свій ТГК та запиши, як гортаєш його стрічку. Відео залишається в браузері.</p>
+<label class="check"><input id="adSmooth" type="checkbox" checked> Плавне гортання без зупинок</label>
+<p id="adSmoothStatus" class="helper" role="status">Запиши стрічку в одному напрямку, навіть із паузами, або додай довгий скриншот. Студія відновить рух із власних кадрів.</p>
+<progress id="adSmoothProgress" max="100" value="0" hidden aria-label="Аналіз гортання"></progress>
+<p class="helper">Запис і скриншот залишаються в браузері. Краще не відкривати меню чи перемикати чат у записі.</p>
 <hr>
 <h2>Текст ролика</h2>
 <label for="adHook">Початковий заголовок</label><input id="adHook" maxlength="85" value="Світ змінюється щохвилини">
@@ -23,7 +26,17 @@
 <h2>Стиль і звук</h2>
 <div class="ad-fields"><div><label for="adDuration">Тривалість</label><select id="adDuration"><option value="10">10 секунд</option><option value="15" selected>15 секунд</option><option value="20">20 секунд</option><option value="30">30 секунд</option></select></div><div><label for="adQuality">Якість</label><select id="adQuality"><option value="720" selected>HD · 720p</option><option value="1080">Full HD · 1080p</option></select></div></div>
 <label for="adStyle">Анімація</label><select id="adStyle"><option value="cinematic">Кінематографічна · темне тло</option><option value="color">Яскрава · градієнт каналу</option><option value="minimal">Мінімалістична · чорне тло</option></select>
-<label class="ad-drop"><span>Додати музику або озвучку (необов’язково)</span><input id="adAudio" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.aac,.webm"></label>
+<hr><h2>Озвучення реклами</h2>
+<label for="adNarration">Текст диктора</label><textarea id="adNarration" maxlength="300" rows="3" placeholder="Напиши текст, який прочитає диктор"></textarea>
+<button id="adUseText" class="outline full" type="button">Взяти текст ролика</button>
+<label for="adVoice">Голос</label><select id="adVoice"><option value="ostap">Остап · Microsoft Neural</option><option value="george">Георгій · ElevenLabs</option><option value="maks">Макс Цукренко · ElevenLabs</option><option value="mykyta">Микита · Mova-TTS</option><option value="M1">M1 · Supertonic</option><option value="M2">M2 · Supertonic</option><option value="M3">M3 · Supertonic</option><option value="M4">M4 · Supertonic</option><option value="M5">M5 · Supertonic</option></select>
+<div id="adVoiceTokenBox" hidden><label for="adVoiceToken" id="adVoiceTokenLabel">Код власника</label><input id="adVoiceToken" type="password" maxlength="512" autocomplete="off"></div>
+<div id="adVoiceConsentBox" hidden><label class="check"><input id="adVoiceConsent" type="checkbox"><span id="adVoiceConsentLabel"></span></label><p class="helper" id="adVoiceLicense" hidden><a href="/licenses/supertonic-model.txt" target="_blank" rel="noopener">Умови ліцензії моделі</a></p></div>
+<button id="adGenerateVoice" class="primary full" type="button">Згенерувати озвучення</button>
+<button id="adVoiceCancel" class="outline full" type="button" hidden>Скасувати озвучення</button>
+<div class="ad-file-row"><p id="adVoiceStatus" class="helper" role="status">Озвучення ще не створено.</p><button id="adVoiceRemove" class="small" type="button" disabled>Прибрати</button></div>
+<audio id="adVoicePreview" controls preload="metadata" hidden></audio>
+<label class="ad-drop"><span>Додати музику або власну озвучку (необов’язково)</span><input id="adAudio" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.aac,.webm"></label>
 <div class="ad-file-row"><p id="adAudioStatus" class="helper">Без звуку</p><button id="adRemoveAudio" class="small" type="button" disabled>Прибрати</button></div>
 <label class="check"><input id="adRights" type="checkbox"> Маю право використовувати завантажені матеріали</label>
 </section>
