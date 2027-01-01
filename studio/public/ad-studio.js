@@ -221,8 +221,8 @@
  async function checkAdVps(){
   try{
    const r=await renderRequest("health");
-   adVpsReady=!!r.ready&&!!r.ads&&!!r.adServerScroll;
-   adVpsMessage=adVpsReady?(r.active?"VPS підключено · є активне завдання":"VPS підключено · MP4 · 30/60 FPS"):"VPS підключено, але потрібно оновити серверний рендерер.";
+   adVpsReady=!!r.ready&&!!r.ads&&!!r.adServerScroll&&!!r.adPerspective;
+   adVpsMessage=adVpsReady?(r.active?"VPS підключено · є активне завдання":"VPS підключено · 3D-перспектива · MP4 · 30/60 FPS"):"VPS підключено, але потрібно оновити серверний рендерер.";
   }catch(e){adVpsReady=false;adVpsMessage="VPS недоступний · "+(e.message||"перевір підключення")}
   el("adVpsStatus").textContent=adVpsMessage;updateExportGate();return adVpsReady
  }

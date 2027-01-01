@@ -63,31 +63,80 @@ def verify_ad_manifest(m):
     m["title"]=AD_NAMES[ad["channel"]];m["audio"]=m.get("audio") is True
     return m
 
-def png_write(path,w,h,rows,gray=False):
+def png_write(path,w,h,rows,gray=False,rgba=False):
     def chunk(name,data): return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data)&0xffffffff)
-    head=struct.pack(">IIBBBBB",w,h,8,0 if gray else 2,0,0,0)
+    head=struct.pack(">IIBBBBB",w,h,8,6 if rgba else 0 if gray else 2,0,0,0)
     path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",head)+chunk(b"IDAT",zlib.compress(b"".join(b"\0"+row for row in rows),6))+chunk(b"IEND",b""))
 
 def ad_assets(p,ad,pw,ph):
     rgb=tuple(int(AD_COLORS[ad["channel"]][i:i+2],16) for i in (0,2,4))
     theme=ad["theme"]; bw,bh=540,960
     rows=[]
+    # Same radial glow and tilted elliptical rings as the canvas preview.
+    base=tuple(round((11,14,22)[i]*.94+rgb[i]*.06) for i in range(3));outer=tuple(round((8,10,16)[i]*.80+rgb[i]*.20) for i in range(3));a0=.886 if theme=="color" else .42;a1=.447 if theme=="color" else .15
+    sn,cs=math.sin(.37),math.cos(.37)
     for y in range(bh):
         row=bytearray()
         for x in range(bw):
-            dist=math.sqrt(((x-270)/370)**2+((y-450)/600)**2)
-            glow=max(0,1-dist)**1.5*(.67 if theme=="color" else .28 if theme=="cinematic" else 0)
-            ring=0 if theme=="minimal" else max(0,1-abs((math.sqrt((x-270)**2+((y-475)/1.2)**2)%78)-38)*.7)*.055
-            for i,c in enumerate(rgb): row.append(min(255,round((10,12,17)[i]+c*(glow+ring))))
+            if theme=="minimal":row.extend((8,9,12));continue
+            dx=x-270;dy=y-360
+            t=max(0,min(1,(-200*dy+math.sqrt((200*dy)**2+4*(620**2-100**2)*(dx*dx+dy*dy)))/(2*(620**2-100**2))))
+            if t<.42:
+                a=a0+(a1-a0)*t/.42;c=[base[i]*(1-a)+rgb[i]*a for i in range(3)]
+            else:
+                q=(t-.42)/.58;c=[(base[i]*(1-a1)+rgb[i]*a1)*(1-q)+outer[i]*q for i in range(3)]
+            rx=dx*cs-(y-475)*sn;ry=dx*sn+(y-475)*cs
+            ring=0
+            for i in range(4):
+                ax=190+75*i;ay=230+80*i
+                dist=abs(math.sqrt((rx/ax)**2+(ry/ay)**2)-1)*min(ax,ay)
+                ring=max(ring,max(0,1.05-dist)*.065)
+            row.extend(max(0,min(255,round(c[i]*(1-ring)+rgb[i]*ring))) for i in range(3))
         rows.append(row)
     png_write(p/"adbg.png",bw,bh,rows)
-    radius=round(pw*.105); rows=[]
+    def coverage(x,y,margin,r):
+        dx=max(0,margin+r-x,x-(pw-1-margin-r));dy=max(0,margin+r-y,y-(ph-1-margin-r))
+        return max(0,min(1,r+.5-math.hypot(dx,dy)))
+    def metal(x):
+        stops=[(0,(110,116,127)),(.045,(37,40,49)),(.5,(21,23,26)),(.94,(56,61,71)),(1,(164,168,174))]
+        for (a,c),(b,e) in zip(stops,stops[1:]):
+            if x<=b:
+                f=(x-a)/(b-a);return tuple(round(c[i]*(1-f)+e[i]*f) for i in range(3))
+        return stops[-1][1]
+    scale=pw/340;rim=4*scale;border=round(10*scale/2)*2;radius=43*scale
+    mask=[];case=[];metals=[metal(x/max(1,pw-1)) for x in range(pw)]
     for y in range(ph):
-        row=bytearray()
+        mr=bytearray();cr=bytearray()
         for x in range(pw):
-            dx=max(0,radius-x,x-(pw-1-radius));dy=max(0,radius-y,y-(ph-1-radius));v=max(0,min(1,radius+0.5-math.hypot(dx,dy)));row.append(round(255*v))
-        rows.append(row)
-    png_write(p/"admask.png",pw,ph,rows,True)
+            outer_cov=coverage(x,y,0,radius);inner=coverage(x,y,rim,39*scale);screen=coverage(x,y,border,33*scale)
+            c=tuple(round(metals[x][i]*(1-inner)+(8,9,12)[i]*inner) for i in range(3))
+            mr.append(round(255*outer_cov));cr.extend((*c,round(255*(1-screen))))
+        mask.append(mr);case.append(cr)
+    png_write(p/"admask.png",pw,ph,mask,True)
+    png_write(p/"adcase.png",pw,ph,case,rgba=True)
+
+def ad_perspective(w,h,pw,ph,fps,d):
+    # The same projection and easing equations as drawPhone() in ad-studio.js.
+    # A transparent padded plane prevents clipping while the phone turns.
+    bw=round(w*.84/2)*2;bh=round(h*.75/2)*2;px=(bw-pw)//2;py=(bh-ph)//2
+    k=w/540
+    setup=(f"st(0,clip(on/{d*fps},0,1));"
+           "st(1,clip(ld(0)/0.13,0,1));st(1,ld(1)*ld(1)*(3-2*ld(1)));"
+           "st(2,clip((ld(0)-0.2)/0.30,0,1));st(2,ld(2)*ld(2)*(3-2*ld(2)));"
+           "st(3,clip((ld(0)-0.72)/0.14,0,1));st(3,ld(3)*ld(3)*(3-2*ld(3)));"
+           "st(4,-0.68+0.9*ld(1)+sin(ld(0)*8)*0.16);"
+           "st(5,-0.13+0.22*ld(2)-0.1*ld(3));"
+           f"st(6,{k}*(455+113*ld(1))*(1-0.41*ld(3)));")
+    opts=[]
+    for i,(x,y) in enumerate(((0,0),(bw,0),(0,bh),(bw,bh))):
+        nx=(x-px)/pw-.5;ny=(y-py)/ph-.5
+        common=setup+f"st(7,2.7/(2.7-sin(ld(4))*({nx:.10f})));st(8,({nx:.10f})*ld(6)*0.5*cos(ld(4))*ld(7));st(9,({ny:.10f})*ld(6)*ld(7));"
+        opts.extend((f"x{i}='{common}{bw/2}+ld(8)*cos(ld(5))-ld(9)*sin(ld(5))'",f"y{i}='{common}{bh/2}+ld(8)*sin(ld(5))+ld(9)*cos(ld(5))'"))
+    proj=f"pad={bw}:{bh}:{px}:{py}:color=black@0,format=yuva444p,perspective="+":".join(opts)+":sense=destination:eval=frame:interpolation=linear"
+    q=f"clip(t/{d}/0.13,0,1)";intro=f"({q})*({q})*(3-2*({q}))";q2=f"clip((t/{d}-0.72)/0.14,0,1)";outro=f"({q2})*({q2})*(3-2*({q2}))"
+    ox=f"(W-w)/2+{24*k}*sin(t/{d}*5)"
+    oy=f"{500*k}-h/2+{18*k}*sin(t/{d}*5)*({intro})-{93*k}*({outro})"
+    return proj,ox,oy
 
 def ad_ass(path,m,w,h):
     ad=m["ad"]; d=m["duration"];accent=AD_COLORS[ad["channel"]];blue,green,red=accent[4:6],accent[2:4],accent[0:2];col="&H00"+blue+green+red
@@ -99,20 +148,20 @@ WrapStyle: 2
 ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Brand,DejaVu Sans,{round(w*.038)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
-Style: Head,DejaVu Sans,{round(w*.072)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,8,24,24,0,1
-Style: CTA,DejaVu Sans,{round(w*.065)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
-Style: Link,DejaVu Sans,{round(w*.038)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
+Style: Brand,Liberation Sans,{round(w*.038)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
+Style: Head,Liberation Sans,{round(w*.072)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,0,0,8,24,24,0,1
+Style: CTA,Liberation Sans,{round(w*.065)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
+Style: Link,Liberation Sans,{round(w*.038)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
 Style: Badge,DejaVu Sans,{round(w*.049)},&H00111111,&H00111111,{col},&H00000000,-1,0,0,0,100,100,0,0,3,13,0,5,24,24,0,1
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    def txt(begin,end,style,y,value,wrap=21):
+    def txt(begin,end,style,y,value,wrap=21,fade_in=250,fade_out=250):
         value=r"\N".join(textwrap.wrap(value,wrap,break_long_words=True,break_on_hyphens=False))
-        return event(begin,end,style,rf"{{\pos({w//2},{round(h*y)})\fad(250,250)}}"+value)
-    head+=txt(0,d,"Brand",.05,m["title"],40)
-    head+=txt(0,d*.31,"Head",.105,ad["hook"])
-    head+=txt(d*.30,d*.73,"Head",.103,ad["feature"])
+        return event(begin,end,style,rf"{{\pos({w//2},{round(h*y)})\fad({fade_in},{fade_out})}}"+value)
+    head+=txt(0,d,"Brand",.05,m["title"],40,0,0)
+    head+=txt(0,d*.30,"Head",.105,ad["hook"],21,0,round(d*60))
+    head+=txt(d*.30,d*.74,"Head",.103,ad["feature"],21,round(d*60),round(d*60))
     head+=txt(d*.14,d*.74,"Link",.875,ad["notice"],44)
     head+=txt(d*.76,d,"CTA",.56,ad["cta"],22)
     head+=txt(d*.81,d,"Badge",.75,"Telegram")
@@ -219,7 +268,7 @@ def build_ad_scroll(j):
 
 def render_ad(j):
     p=job_path(j);m=j["manifest"];ad=m["ad"];w=m["quality"];h=w*16//9;fps=m["fps"];d=m["duration"];target=d*fps
-    pw=round(w*.52/2)*2;ph=pw*2;border=max(6,round(pw*.025/2)*2);sw=pw-2*border;sh=ph-2*border
+    pw=round(w*284/540/2)*2;ph=pw*2;border=round(pw*10/340/2)*2;sw=pw-2*border;sh=ph-2*border
     scroll_meta=build_ad_scroll(j) if ad["scroll"] and m["scenes"][0]["kind"]=="video" else None
     start_percent=40 if scroll_meta else 5
     update(j,stage="Підготовка рекламної анімації",percent=start_percent)
@@ -230,6 +279,7 @@ def render_ad(j):
     else: inputs+=ad_image_input("asset0",fps,ad_codec(p/"asset0"))
     inputs+=ad_image_input("admask.png",fps,"png")
     inputs+=ad_image_input("asset1",fps,ad_codec(p/"asset1"))
+    inputs+=ad_image_input("adcase.png",fps,"png")
     if m["audio"]: inputs+=["-protocol_whitelist","file,pipe","-f","wav","-i","assetaudio"]
     if ad["scroll"]:
         pos=f"min(max((t-{d*.015:.5f})/{d*.76:.5f},0),1)"
@@ -247,18 +297,22 @@ def render_ad(j):
             if ad["reverse"]:pos=f"1-({pos})"
             sc=f"[1:v]fps={fps},scale={sw}:-2,pad={sw}:max(ih\\,{sh}):0:0:color=0x141619,crop={sw}:{sh}:0:'(ih-oh)*({pos})'"
     else: sc=f"[1:v]fps={fps},scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh}"
-    logo=round(w*.50/2)*2
+    logo=round(w*.511/2)*2
+    proj,ox,oy=ad_perspective(w,h,pw,ph,fps,d)
     filters=[
       f"[0:v]scale={w}:{h},setsar=1,format=yuv420p[bg]",
-      f"{sc},setsar=1,pad={pw}:{ph}:{border}:{border}:color=0x292d34,format=rgba[front]",
+      f"{sc},setsar=1,pad={pw}:{ph}:{border}:{border}:color=0x08090c,format=rgba[front]",
+      f"[4:v]format=rgba[case];[front][case]overlay=format=rgb,format=rgba[framed]",
       f"[2:v]scale={pw}:{ph},format=gray[mask]",
-      f"[front][mask]alphamerge,rotate='-0.09+0.13*sin(2*PI*t/{d})':ow={pw+ph//3}:oh={ph+pw//3}:c=none,fade=t=out:st={d*.70:.3f}:d={d*.17:.3f}:alpha=1[phone]",
-      f"[bg][phone]overlay=x='(W-w)/2+{round(w*.03)}*sin(2*PI*t/{d})':y='(H-h)/2+{round(h*.017)}*sin(3*PI*t/{d})':eval=frame:enable='lt(t,{d*.88:.3f})'[base]",
+      f"[framed][mask]alphamerge,format=rgba,{proj},fade=t=out:st={d*.70:.3f}:d={d*.20:.3f}:alpha=1,split=2[phone][shadowraw]",
+      f"[shadowraw]format=rgba,colorchannelmixer=rr=0:gg=0:bb=0:aa=0.46,gblur=sigma={round(w*.019)}[shadow]",
+      f"[bg][shadow]overlay=x='{ox}+{round(w*.006)}':y='{oy}+{round(w*.028)}':eval=frame:enable='lt(t,{d*.90:.3f})'[shadowed]",
+      f"[shadowed][phone]overlay=x='{ox}':y='{oy}':eval=frame:enable='lt(t,{d*.90:.3f})'[base]",
       f"[3:v]scale={logo}:{logo},format=rgba,fade=t=in:st={d*.74:.3f}:d={d*.10:.3f}:alpha=1[brand]",
       f"[base][brand]overlay=x=(W-w)/2:y={round(h*.215)}:enable='gte(t,{d*.74:.3f})',ass=ad.ass,format=yuv420p[out]"
     ]
     args=[*inputs,"-filter_complex",";".join(filters),"-map","[out]"]
-    if m["audio"]: args+=["-map","4:a:0","-af","apad","-c:a","aac","-b:a","160k"]
+    if m["audio"]: args+=["-map","5:a:0","-af","apad","-c:a","aac","-b:a","160k"]
     else: args+=["-an"]
     ff(j,[*args,"-frames:v",str(target),"-t",str(d),"-c:v","libx264","-preset","veryfast","-crf","20","-threads",str(THREADS),"-pix_fmt","yuv420p","-movflags","+faststart","result.mp4"],"Реклама · рендеринг на VPS",d,start_percent,97-start_percent)
     probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json","result.mp4"],cwd=p,timeout=20))
@@ -432,7 +486,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_action(self):
         if not self.auth(): return self.reply(403,{"error":"Unauthorized"})
         p=urlparse(self.path);q=parse_qs(p.query);action=p.path.strip("/");jid=q.get("id",[""])[0]
-        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"ads":True,"adServerScroll":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
+        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"ads":True,"adServerScroll":True,"adPerspective":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
         if action=="create" and self.command=="POST":
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=65536: return self.reply(413,{"error":"Invalid manifest length"})
