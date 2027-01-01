@@ -7,3 +7,10 @@
 .scenes{display:grid;gap:7px;margin:12px 0}.scene-card{display:grid;grid-template-columns:78px 1fr;gap:9px;align-items:center;background:#13161a;border:1px solid var(--line);border-radius:8px;padding:8px}.scene-card img,.scene-card video,.scene-thumb{width:78px;height:53px;object-fit:cover;border-radius:4px;background:#282c33;display:grid;place-items:center;color:var(--mute);font-size:11px}.scene-card strong{display:block;font-size:12px;line-height:1.3}.scene-card small{display:block;font-size:11px;color:var(--mute);margin:3px 0}.scene-card a{font-size:11px;color:var(--orange)}.scene-buttons{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}.scene-buttons button{font-size:10px;padding:4px 6px}
 
 .helper a{color:var(--orange)}
+
+/* Indeterminate progress: moving accent, never a fabricated completion percentage. */
+.taskbar progress:indeterminate{appearance:none;-webkit-appearance:none;background:linear-gradient(90deg,transparent 0,var(--orange) 35%,#ffb49a 65%,transparent 100%) 0 0/45% 100% no-repeat,#32353d;animation:task-sweep 1.65s ease-in-out infinite}
+.taskbar progress:indeterminate::-webkit-progress-bar{background:transparent}
+.taskbar progress:indeterminate::-moz-progress-bar{background:transparent}
+@keyframes task-sweep{from{background-position:-85% 0}to{background-position:185% 0}}
+@media(prefers-reduced-motion:reduce){.taskbar progress:indeterminate{animation:none;background-position:50% 0}}
