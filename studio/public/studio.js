@@ -7,10 +7,12 @@ const movaURL="http://127.0.0.1:8765";
 let elevenReady=false,elevenChecking=false,elevenController=null;let ostapReady=false,ostapChecking=false,ostapController=null,cloudCancelled=false;
 const voiceIsOstap=()=>$("voice").value==="ostap";
 const cloudVoice=()=>voiceIsEleven()||voiceIsOstap();
-const voiceIsEleven=()=>$("voice").value==="maks";
+const voiceIsEleven=()=>["george","maks"].includes($("voice").value);
+const elevenVoiceName=()=>($("voice").value==="george"?"Георгій (George)":"Макс Цукренко");
+const elevenHeaders=()=>({"X-Studio-Owner-Token":$("elevenOwnerToken").value});
 const voiceIsMova=()=>$("voice").value==="mykyta";
 const voiceAllowed=()=>voiceIsOstap()?ostapReady:voiceIsEleven()?(elevenReady||ostapReady):voiceIsMova()?(movaReady&&!movaCancelling):$("modelTerms").checked;
-const voiceName=()=>actualVoice||(voiceIsOstap()?"Остап":voiceIsEleven()?"Макс Цукренко":voiceIsMova()?"Микита":$("voice").value);
+const voiceName=()=>actualVoice||(voiceIsOstap()?"Остап":voiceIsEleven()?elevenVoiceName():voiceIsMova()?"Микита":$("voice").value);
 const movaHeaders=()=>({Authorization:"Bearer "+$("movaToken").value.trim()});
 const clock=s=>Math.floor(s/60).toString().padStart(2,"0")+":"+Math.floor(s%60).toString().padStart(2,"0");
 const say=s=>{$("message").textContent=s};
@@ -30,7 +32,7 @@ function task(stage,percent,detail="",kind="working"){
  if(kind!=="working"){clearInterval(taskTicker);taskTicker=0}
 }
 function taskError(detail){task("Завдання не завершено",0,detail,"error")}
-function mediaWorking(){return typeof hasAutoMedia==="function"&&typeof mediaBusy!=="undefined"&&mediaBusy}function buttons(){const autoBusy=mediaWorking(),ready=clips.length>0&&!busy&&!running&&!autoBusy;$("speak").disabled=busy||running||autoBusy||!$("script").value.trim()||!voiceAllowed();$("sample").disabled=busy||running||autoBusy||!voiceAllowed();$("cancelVoice").hidden=!voiceBusy;$("play").disabled=busy||running||autoBusy||!(clips.length||$("script").value.trim()||visual);$("render").disabled=!ready||!$("verified").checked||(visual&&!$("rights").checked)||(typeof autoMediaApproved==="function"&&!autoMediaApproved());$("stop").disabled=!running;for(const id of ["title","script","format","videoStyle","voice","quality","speed","modelTerms","media","audio","subs","rights","verified","manual","remove"])$(id).disabled=busy||running||autoBusy||(id==="remove"&&!visual);$("refresh").disabled=busy||running||autoBusy;$("movaPanel").hidden=!voiceIsMova();$("ostapPanel").hidden=!voiceIsOstap();$("ostapCheck").disabled=busy||running||autoBusy||ostapChecking;$("elevenPanel").hidden=!voiceIsEleven();$("supertonicTerms").hidden=voiceIsMova()||cloudVoice();$("supertonicHint").hidden=voiceIsMova()||cloudVoice();$("voiceControls").hidden=voiceIsMova()||cloudVoice();$("elevenCheck").disabled=busy||running||autoBusy||elevenChecking;
+function mediaWorking(){return typeof hasAutoMedia==="function"&&typeof mediaBusy!=="undefined"&&mediaBusy}function buttons(){const autoBusy=mediaWorking(),ready=clips.length>0&&!busy&&!running&&!autoBusy;$("speak").disabled=busy||running||autoBusy||!$("script").value.trim()||!voiceAllowed();$("sample").disabled=busy||running||autoBusy||!voiceAllowed();$("cancelVoice").hidden=!voiceBusy;$("play").disabled=busy||running||autoBusy||!(clips.length||$("script").value.trim()||visual);$("render").disabled=!ready||!$("verified").checked||(visual&&!$("rights").checked)||(typeof autoMediaApproved==="function"&&!autoMediaApproved());$("stop").disabled=!running;for(const id of ["title","script","format","videoStyle","voice","quality","speed","modelTerms","media","audio","subs","rights","verified","manual","remove"])$(id).disabled=busy||running||autoBusy||(id==="remove"&&!visual);$("refresh").disabled=busy||running||autoBusy;$("movaPanel").hidden=!voiceIsMova();$("ostapPanel").hidden=!voiceIsOstap();$("ostapCheck").disabled=busy||running||autoBusy||ostapChecking;$("elevenPanel").hidden=!voiceIsEleven();$("supertonicTerms").hidden=voiceIsMova()||cloudVoice();$("supertonicHint").hidden=voiceIsMova()||cloudVoice();$("voiceControls").hidden=voiceIsMova()||cloudVoice();$("elevenCheck").disabled=busy||running||autoBusy||elevenChecking;$("elevenOwnerToken").disabled=busy||running||autoBusy||elevenChecking;
 for(const id of ["movaToken","movaCheck"])$(id).disabled=busy||running||autoBusy||movaChecking;
 $("movaCheck").disabled||=!$("movaToken").value.trim();
 $("voice").disabled||=movaChecking||movaCancelling||elevenChecking||ostapChecking;
@@ -98,7 +100,7 @@ async function context(){if(!audioCtx)audioCtx=new (window.AudioContext||window.
 function loadFeed(){ $("feedstatus").textContent="Завантаження…";fetch("/api/news",{cache:"no-store"}).then(async r=>{const d=await r.json();if(!r.ok)throw Error(d.error||"Стрічка недоступна");news=d.items||[];$("feedstatus").textContent=news.length?news.length+" доступних новин":"Поки немає матеріалів для відео.";showFeed()}).catch(e=>{$("feedstatus").textContent=e.message;news=[];showFeed()})}
 function showFeed(){const q=$("search").value.toLocaleLowerCase("uk");$("feed").replaceChildren();for(const n of news.filter(i=>(i.title+" "+i.body).toLocaleLowerCase("uk").includes(q))){const b=document.createElement("button");b.className="news"+(selected?.id===n.id?" selected":"");const s=document.createElement("small");s.textContent=n.category+(n.sent?" · "+new Date(n.sent*1000).toLocaleTimeString("uk-UA",{hour:"2-digit",minute:"2-digit",timeZone:"Europe/Kyiv"}):"");b.append(s,document.createTextNode(n.title));b.onclick=()=>{if(busy||running||mediaWorking())return;selected=n;$("title").value=n.title;$("script").value=(n.title+". "+n.body).slice(0,1800);edit();showFeed()};$("feed").append(b)}}
 $("refresh").onclick=loadFeed;$("search").oninput=showFeed;$("manual").onclick=()=>{if(busy||running||mediaWorking())return;selected=null;$("title").value="";$("script").value="";edit();showFeed();$("title").focus()};
-$("title").oninput=()=>{if(typeof historyNewProject==="function")historyNewProject();$("verified").checked=false;resetOutput();draw(0);buttons()};$("script").oninput=edit;$("voice").onchange=()=>{resetAudio();if(voiceIsEleven())void checkEleven();if(voiceIsOstap())void checkOstap()};$("quality").onchange=resetAudio;$("speed").onchange=resetAudio;$("modelTerms").onchange=buttons;$("format").onchange=()=>{setCanvasQuality(false);resetOutput();draw(0)};$("subs").onchange=()=>{resetOutput();draw(0)};$("videoStyle").onchange=()=>{resetOutput();draw(0)};for(const id of ["rights","verified"])$(id).onchange=buttons;
+$("title").oninput=()=>{if(typeof historyNewProject==="function")historyNewProject();$("verified").checked=false;resetOutput();draw(0);buttons()};$("script").oninput=edit;$("voice").onchange=()=>{elevenReady=false;resetAudio();if(voiceIsEleven())void checkEleven();if(voiceIsOstap())void checkOstap()};$("quality").onchange=resetAudio;$("speed").onchange=resetAudio;$("modelTerms").onchange=buttons;$("format").onchange=()=>{setCanvasQuality(false);resetOutput();draw(0)};$("subs").onchange=()=>{resetOutput();draw(0)};$("videoStyle").onchange=()=>{resetOutput();draw(0)};for(const id of ["rights","verified"])$(id).onchange=buttons;
 function stopWorker(reason="Скасовано."){
  if(worker)worker.terminate();worker=null;
  const p=workerPending;workerPending=null;if(p)p.reject(new Error(reason));
@@ -190,26 +192,27 @@ async function checkEleven(){
  if(elevenChecking||busy||running||mediaWorking())return;
  elevenChecking=true;elevenReady=false;buttons();$("elevenStatus").textContent="Оновлюю баланс…";
  const c=new AbortController(),t=setTimeout(()=>c.abort(),12000);
- try{const r=await fetch("/api/speak",{cache:"no-store",signal:c.signal});const d=await r.json();if(!r.ok)throw Error(d.error||"Конфігурація недоступна.");
- if(!d.enabled){showElevenUsage(null);$("elevenStatus").textContent="ElevenLabs не активовано редакцією.";return}
+ try{const r=await fetch("/api/speak?voice="+encodeURIComponent($("voice").value),{headers:elevenHeaders(),cache:"no-store",signal:c.signal});const d=await r.json();if(!r.ok)throw Error(d.error||"Конфігурація недоступна.");
+ if(!d.enabled){showElevenUsage(null);$("elevenStatus").textContent=d.error||"ElevenLabs не активовано власником.";return}
  if(!d.usage||!Number.isSafeInteger(d.usage.remaining))throw Error("Баланс не отримано.");
- showElevenUsage(d.usage);elevenReady=d.usage.remaining>0;$("elevenStatus").textContent=elevenReady?"Налаштовано · Макс Цукренко. Доступ до голосу перевіриться при генерації.":"Кредити вичерпано. Озвучення призупинено.";
+ showElevenUsage(d.usage);elevenReady=d.usage.remaining>0;$("elevenStatus").textContent=elevenReady?"Налаштовано · "+elevenVoiceName()+". Доступ до голосу перевіриться при генерації.":"Кредити вичерпано. Озвучення призупинено.";
  }catch(e){showElevenUsage(null);$("elevenStatus").textContent=e.name==="AbortError"?"Не вдалося отримати баланс вчасно.":e.message}finally{clearTimeout(t);elevenChecking=false;buttons();if(!elevenReady&&!ostapChecking){await checkOstap();if(ostapReady)$("elevenStatus").textContent+=" · доступний резервний Остап."}}
 }
 $("elevenCheck").onclick=checkEleven;
+$("elevenOwnerToken").oninput=()=>{elevenReady=false;showElevenUsage(null);$("elevenStatus").textContent="Перевір доступ власника.";buttons()};
 async function synthesizeEleven(parts){
- const ac=await context(),out=[],controller=new AbortController();elevenController=controller;
+ const ac=await context(),out=[],controller=new AbortController(),voice=$("voice").value,name=elevenVoiceName();elevenController=controller;
  try{for(let i=0;i<parts.length;i++){
-  const start=Date.now(),label="Макс Цукренко · фрагмент "+(i+1)+" з "+parts.length;
+  const start=Date.now(),label=name+" · фрагмент "+(i+1)+" з "+parts.length;
   const update=()=>task("Озвучення",100*i/parts.length,label+" · очікування "+clock((Date.now()-start)/1000));
   say(label);update();const timer=setInterval(update,1000),timeout=setTimeout(()=>controller.abort(),55000);
-  try{const r=await fetch("/api/speak",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({text:parts[i]}),signal:controller.signal,cache:"no-store"});
-   if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===503)elevenReady=false;throw Error(d.error||"Помилка ElevenLabs.")}
+  try{const r=await fetch("/api/speak",{method:"POST",headers:{"Content-Type":"application/json",...elevenHeaders()},body:JSON.stringify({text:parts[i],voice}),signal:controller.signal,cache:"no-store"});
+   if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===503||r.status===403)elevenReady=false;throw Error(d.error||"Помилка ElevenLabs.")}
    const b=await ac.decodeAudioData(await r.arrayBuffer());if(controller.signal.aborted)throw Error("Скасовано.");
    const samples=new Float32Array(b.length+(i<parts.length-1?Math.round(b.sampleRate*.08):0));samples.set(b.getChannelData(0));out.push({samples,sampleRate:b.sampleRate});
    task("Озвучення",100*(i+1)/parts.length,"Готово "+(i+1)+" з "+parts.length+" фрагментів");
   }finally{clearInterval(timer);clearTimeout(timeout)}
- }return {clips:out,backend:"ElevenLabs · Макс Цукренко"};
+ }return {clips:out,backend:"ElevenLabs · "+name};
  }catch(e){if(controller.signal.aborted)throw Error("Очікування припинено. Надісланий фрагмент міг витратити кредити.");throw e}finally{elevenController=null}
 }
 async function checkOstap(){
