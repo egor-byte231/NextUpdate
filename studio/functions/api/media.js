@@ -57,11 +57,12 @@ function commonsItems(d,kind,source){
   const i=(kind==="video"?x.videoinfo?.[0]:x.imageinfo?.[0]),m=i?.extmetadata||{},author=plain(m.Artist?.value,160),title=plain(x.title?.replace(/^File:/,""),160);
   if(!i||!title||unsafe.test(title)||unsafe.test(plain(m.ImageDescription?.value,300)))return [];
   const video=kind==="video";
-  const derivative=video?(i.derivatives||[]).filter(f=>/^video\/(webm|mp4)/.test(f.type||"")&&acceptableVideo(f)&&fileURL(f.src)).sort((a,b)=>videoQuality(b)-videoQuality(a))[0]:null;
+  const derivatives=video?(i.derivatives||[]).filter(f=>/^video\/(webm|mp4)/.test(f.type||"")&&acceptableVideo(f)&&fileURL(f.src)).sort((a,b)=>videoQuality(b)-videoQuality(a)):[];
+  const derivative=derivatives[0]||null;
   if(video?(!derivative&&(!/^video\/(webm|mp4)$/.test(i.mime)||!i.size||i.size>25*1024*1024||i.width<480)):(!imageMime.test(i.mime)||i.width<600||i.height<350))return [];
   const url=fileURL(video?(derivative?.src||i.url):i.thumburl||i.url),page=validURL(i.descriptionurl,"commons.wikimedia.org"),lic=safeLicense(m.LicenseShortName?.value,m.LicenseUrl?.value,author);
   if(!video&&!i.thumburl&&i.size>16*1024*1024)return [];
-  return url&&page&&lic?[{id:String(x.pageid),kind,title,author,url,page,source,searchText:plain(m.ImageDescription?.value,400),...lic,width:derivative?.width||i.thumbwidth||i.width,height:derivative?.height||i.thumbheight||i.height,score:105-(x.index||index)*3}]:[];
+  return url&&page&&lic?[{id:String(x.pageid),kind,title,author,url,page,source,searchText:plain(m.ImageDescription?.value,400),...lic,width:derivative?.width||i.thumbwidth||i.width,height:derivative?.height||i.thumbheight||i.height,alternatives:video?derivatives.slice(1).sort((a,b)=>Number(a.width)-Number(b.width)).slice(0,3).map(f=>({url:fileURL(f.src),width:f.width,height:f.height})):[],score:105-(x.index||index)*3}]:[];
  });
 }
 const commonsAPI="https://commons.wikimedia.org/w/api.php?";
@@ -84,9 +85,10 @@ async function pexels(q,kind,key,page=1){
  return (video?d.videos||[]:d.photos||[]).flatMap((x,index)=>{
   const page=validURL(x.url,"www.pexels.com"),author=plain(video?x.user?.name:x.photographer,160),title=plain(video?new URL(page||"https://www.pexels.com").pathname.replace(/[/-]/g," "):x.alt||q,160);
   if(!page||!author||!title||unsafe.test(title))return [];
-  const videoFile=video?(x.video_files||[]).filter(f=>f.file_type==="video/mp4"&&acceptableVideo(f)&&fileURL(f.link)).sort((a,b)=>videoQuality(b)-videoQuality(a))[0]:null;
+  const videoFiles=video?(x.video_files||[]).filter(f=>f.file_type==="video/mp4"&&acceptableVideo(f)&&fileURL(f.link)).sort((a,b)=>videoQuality(b)-videoQuality(a)):[];
+  const videoFile=videoFiles[0]||null;
   const url=fileURL(video?videoFile?.link:x.src?.large);
-  return url?[{id:"pexels-"+x.id,kind,title,author,url,page,source:"Pexels",...pexelsLicense,width:video?videoFile.width:x.width,height:video?videoFile.height:x.height,duration:video?Number(x.duration)||0:0,score:80-index*3}]:[];
+  return url?[{id:"pexels-"+x.id,kind,title,author,url,page,source:"Pexels",...pexelsLicense,width:video?videoFile.width:x.width,height:video?videoFile.height:x.height,duration:video?Number(x.duration)||0:0,alternatives:videoFiles.slice(1).sort((a,b)=>Number(a.width)-Number(b.width)).slice(0,3).map(f=>({url:fileURL(f.link),width:f.width,height:f.height})),score:80-index*3}]:[];
  });
 }
 const MAX_VIDEO=25*1024*1024;
@@ -110,9 +112,10 @@ async function pixabay(q,kind,key,origin,page=1){
   return (d.hits||[]).flatMap((x,index)=>{
    const page=videoPage(x.pageURL,["pixabay.com","www.pixabay.com"]),author=plain(x.user,160),title=plain(x.tags,160);
    if(!page||!author||!title||unsafe.test(title))return [];
-   const f=video?[x.videos?.large,x.videos?.medium,x.videos?.small,x.videos?.tiny].filter(v=>v&&v.size>0&&acceptableVideo(v)&&fileURL(v.url)).sort((a,b)=>videoQuality(b)-videoQuality(a))[0]:null;
+   const files=video?[x.videos?.large,x.videos?.medium,x.videos?.small,x.videos?.tiny].filter(v=>v&&v.size>0&&acceptableVideo(v)&&fileURL(v.url)).sort((a,b)=>videoQuality(b)-videoQuality(a)):[];
+   const f=files[0]||null;
    const url=fileURL(video?f?.url:x.webformatURL);
-   return url?[{id:"pixabay-"+x.id,kind,title,author,page,url,source:"Pixabay",...stockLicense("Pixabay Content License","https://pixabay.com/service/license-summary/"),width:video?f.width:x.webformatWidth,height:video?f.height:x.webformatHeight,duration:video?Number(x.duration)||0:0,score:115-index*3}]:[];
+   return url?[{id:"pixabay-"+x.id,kind,title,author,page,url,source:"Pixabay",...stockLicense("Pixabay Content License","https://pixabay.com/service/license-summary/"),width:video?f.width:x.webformatWidth,height:video?f.height:x.webformatHeight,duration:video?Number(x.duration)||0:0,alternatives:files.slice(1).sort((a,b)=>a.size-b.size).map(v=>({url:fileURL(v.url),width:v.width,height:v.height})),score:115-index*3}]:[];
   });
  },{required:true});
 }
