@@ -1,4 +1,4 @@
-<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#141619"><title>Next Update Studio</title><link rel="stylesheet" href="/styles.css"><script defer src="/video-finalize.js"></script><script defer src="/audio-mux.js"></script><script defer src="/studio.js"></script><script defer src="/media-visual-check.js"></script><script defer src="/media-editor.js?v=motion1"></script><script defer src="/history.js"></script><script defer src="/remote-render.js?v=motion1"></script><script defer src="/ad-scroll.js?v=1"></script><script defer src="/ad-voice.js?v=1"></script><script defer src="/ad-studio.js?v=5"></script></head><body>
+<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#141619"><title>Next Update Studio</title><link rel="stylesheet" href="/styles.css"><script defer src="/video-finalize.js"></script><script defer src="/audio-mux.js"></script><script defer src="/studio.js"></script><script defer src="/media-visual-check.js"></script><script defer src="/media-editor.js?v=motion1"></script><script defer src="/history.js"></script><script defer src="/remote-render.js?v=motion1"></script><script defer src="/ad-scroll.js?v=1"></script><script defer src="/ad-voice.js?v=1"></script><script defer src="/ad-studio.js?v=6"></script></head><body>
 <header><a class="brand" href="/"><span class="logo">↗</span> Next Update <span class="studio">STUDIO</span></a><a class="site" href="https://nextupdate-b0q.pages.dev/" target="_blank" rel="noopener">Новинний сайт ↗</a></header>
 <main><nav class="studio-tabs" aria-label="Розділи студії"><button id="editorTab" aria-selected="true">Монтаж</button><button id="adTab" aria-selected="false">Реклама</button><button id="historyTab" aria-selected="false">Історія</button></nav><div id="editorView"><div class="top"><div><p class="eyebrow">ВІДЕОРЕДАКЦІЯ</p><h1>Створити відео</h1></div><div class="pill" id="state">Чернетка</div></div>
 <section id="taskbar" class="taskbar" hidden aria-label="Прогрес завдання"><div class="taskhead"><strong id="taskstage">Підготовка</strong><span id="taskpercent">…</span></div><progress id="taskprogress" max="100" aria-label="Прогрес поточного етапу"></progress><p id="taskdetail" role="status" aria-live="polite"></p><div class="taskfoot"><span id="taskelapsed"></span><button id="cancelMedia" class="small" hidden>Зупинити монтаж</button></div></section><div class="work"><aside class="panel library"><div class="heading"><h2>Стрічка новин</h2><button id="refresh" class="small" title="Оновити">↻</button></div><input id="search" placeholder="Пошук новини" aria-label="Пошук новини"><p id="feedstatus" class="muted" role="status">Завантаження…</p><div id="feed"></div><button id="manual" class="outline full">＋ Власний сценарій</button></aside>
@@ -25,6 +25,7 @@
 <hr>
 <h2>Стиль і звук</h2>
 <div class="ad-fields"><div><label for="adDuration">Тривалість</label><select id="adDuration"><option value="10">10 секунд</option><option value="15" selected>15 секунд</option><option value="20">20 секунд</option><option value="30">30 секунд</option></select></div><div><label for="adQuality">Якість</label><select id="adQuality"><option value="720" selected>HD · 720p</option><option value="1080">Full HD · 1080p</option></select></div></div>
+<label for="adFPS">Частота кадрів</label><select id="adFPS"><option value="30">30 FPS</option><option value="60">60 FPS</option></select>
 <label for="adStyle">Анімація</label><select id="adStyle"><option value="cinematic">Кінематографічна · темне тло</option><option value="color">Яскрава · градієнт каналу</option><option value="minimal">Мінімалістична · чорне тло</option></select>
 <hr><h2>Озвучення реклами</h2>
 <label for="adNarration">Текст диктора</label><textarea id="adNarration" maxlength="300" rows="3" placeholder="Напиши текст, який прочитає диктор"></textarea>
@@ -41,12 +42,13 @@
 <label class="check"><input id="adRights" type="checkbox"> Маю право використовувати завантажені матеріали</label>
 </section>
 <section class="panel ad-preview">
-<div class="heading"><h2>Попередній перегляд</h2><span class="helper">9:16 · 30 FPS</span></div>
+<div class="heading"><h2>Попередній перегляд</h2><span class="helper">9:16 · макет</span></div>
 <div class="ad-stage"><canvas id="adCanvas" width="540" height="960" aria-label="Попередній перегляд реклами"></canvas></div>
 <div class="ad-scrub"><span id="adClock">0:00</span><input id="adSeek" type="range" min="0" max="15" value="0" step=".05" aria-label="Час ролика"><span id="adTotal">0:15</span></div>
 <div class="actions"><button id="adPlay" class="outline" type="button">▶ Переглянути</button><button id="adStop" class="outline" type="button">■ Стоп</button></div>
 <div class="ad-export">
 <label class="check" id="adConfirmAtExport" hidden><input id="adRightsExport" type="checkbox"> Маю право використовувати завантажені матеріали</label>
+<p id="adVpsStatus" class="helper" role="status">Перевіряю VPS…</p><button id="adVpsRefresh" class="outline full" type="button">Оновити стан VPS</button>
 <p id="adExportGate" class="helper" role="status" aria-live="polite"></p>
 <button id="adFitDuration" class="outline full" type="button" hidden>Збільшити тривалість</button>
 <button id="adExport" class="primary full" type="button" disabled>Створити рекламне відео</button>
@@ -54,7 +56,7 @@
 <button id="adCancel" class="outline full" type="button" hidden>Скасувати експорт</button>
 <p id="adStatus" class="helper" role="status" aria-live="polite">Додай власний запис екрана або скриншот для експорту.</p>
 <a id="adDownload" class="primary full" download hidden>Завантажити готове відео</a>
-<p class="helper">Рендеринг працює локально, без додаткового API. Не закривай і не згортай вкладку під час експорту. Формат MP4 або WebM залежить від браузера.</p>
+<p class="helper">Фінальний MP4 створює VPS. Після передачі файлів можна закрити вкладку й повернутися за результатом через «Оновити стан VPS». Попередній перегляд є приблизним.</p>
 </div>
 </section></div></section><section id="historyView" class="panel history-panel" hidden><div class="heading"><h2>Історія монтажів</h2><button id="historyRefresh" class="small">↻ Оновити</button></div><p class="helper">Проєкти та готові файли зберігаються в цьому браузері. Очищення даних сайту видалить історію. Завантажуй важливі матеріали на пристрій.</p><p id="historyStatus" class="helper" role="status"></p><div id="historyList"></div></section></main><footer>Next Update Studio · Внутрішня редакція</footer></body></html>
 

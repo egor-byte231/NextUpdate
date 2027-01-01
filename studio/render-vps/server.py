@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Authenticated, bounded one-job FFmpeg renderer for Next Update Studio."""
-import json, os, re, secrets, shutil, subprocess, threading, time, math, hmac
+import json, os, re, secrets, shutil, subprocess, threading, time, math, hmac, struct, zlib, textwrap
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -28,6 +28,7 @@ def clean(v, n=1800):
 def verify_manifest(m):
     if not isinstance(m,dict): raise ValueError("Invalid project")
     if m.get("quality") not in (720,1080) or m.get("fps") not in (30,60): raise ValueError("Invalid quality")
+    if m.get("style")=="ad": return verify_ad_manifest(m)
     if m.get("style","dynamic") not in ("classic","dynamic"): raise ValueError("Invalid style")
     if m.get("format") not in ("wide","vertical"): raise ValueError("Invalid format")
     duration=bounded(m["duration"],.5,MAX_SECONDS)
@@ -45,6 +46,124 @@ def verify_manifest(m):
         c["start"]=bounded(c["start"],0,duration);c["end"]=bounded(c["end"],c["start"],duration);c["text"]=clean(c.get("text"),240)
     m["title"]=clean(m.get("title"),160);m["audio"]=m.get("audio") is True
     return m
+
+AD_COLORS={"update":"ff7857","defense":"ff454d","sport":"7bfc20","economy":"f5c644","tech":"168bff","alert":"ffe100"}
+AD_NAMES={k:"NEXT "+k.upper() for k in AD_COLORS}
+
+def verify_ad_manifest(m):
+    if m.get("format")!="vertical" or m.get("duration") not in (10,15,20,30): raise ValueError("Invalid ad duration")
+    ad=m.get("ad")
+    if not isinstance(ad,dict) or ad.get("channel") not in AD_COLORS or ad.get("theme") not in ("cinematic","color","minimal"): raise ValueError("Invalid ad")
+    scenes=m.get("scenes")
+    if not isinstance(scenes,list) or len(scenes)!=2 or scenes[0].get("kind") not in ("image","video") or scenes[1].get("kind")!="image": raise ValueError("Invalid ad media")
+    ad["scroll"]=ad.get("scroll") is True and scenes[0]["kind"]=="image"
+    ad["reverse"]=ad.get("reverse") is True
+    for key,limit in (("hook",85),("feature",85),("cta",60),("link",70),("notice",120)):
+        ad[key]=clean(ad.get(key),limit)
+    m["title"]=AD_NAMES[ad["channel"]];m["audio"]=m.get("audio") is True
+    return m
+
+def png_write(path,w,h,rows,gray=False):
+    def chunk(name,data): return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data)&0xffffffff)
+    head=struct.pack(">IIBBBBB",w,h,8,0 if gray else 2,0,0,0)
+    path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",head)+chunk(b"IDAT",zlib.compress(b"".join(b"\0"+row for row in rows),6))+chunk(b"IEND",b""))
+
+def ad_assets(p,ad,pw,ph):
+    rgb=tuple(int(AD_COLORS[ad["channel"]][i:i+2],16) for i in (0,2,4))
+    theme=ad["theme"]; bw,bh=540,960
+    rows=[]
+    for y in range(bh):
+        row=bytearray()
+        for x in range(bw):
+            dist=math.sqrt(((x-270)/370)**2+((y-450)/600)**2)
+            glow=max(0,1-dist)**1.5*(.67 if theme=="color" else .28 if theme=="cinematic" else 0)
+            ring=0 if theme=="minimal" else max(0,1-abs((math.sqrt((x-270)**2+((y-475)/1.2)**2)%78)-38)*.7)*.055
+            for i,c in enumerate(rgb): row.append(min(255,round((10,12,17)[i]+c*(glow+ring))))
+        rows.append(row)
+    png_write(p/"adbg.png",bw,bh,rows)
+    radius=round(pw*.105); rows=[]
+    for y in range(ph):
+        row=bytearray()
+        for x in range(pw):
+            dx=max(0,radius-x,x-(pw-1-radius));dy=max(0,radius-y,y-(ph-1-radius));v=max(0,min(1,radius+0.5-math.hypot(dx,dy)));row.append(round(255*v))
+        rows.append(row)
+    png_write(p/"admask.png",pw,ph,rows,True)
+
+def ad_ass(path,m,w,h):
+    ad=m["ad"]; d=m["duration"];accent=AD_COLORS[ad["channel"]];blue,green,red=accent[4:6],accent[2:4],accent[0:2];col="&H00"+blue+green+red
+    head=f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {w}
+PlayResY: {h}
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Brand,DejaVu Sans,{round(w*.038)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
+Style: Head,DejaVu Sans,{round(w*.072)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,2,0,8,24,24,0,1
+Style: CTA,DejaVu Sans,{round(w*.065)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
+Style: Link,DejaVu Sans,{round(w*.038)},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,8,24,24,0,1
+Style: Badge,DejaVu Sans,{round(w*.049)},&H00111111,&H00111111,{col},&H00000000,-1,0,0,0,100,100,0,0,3,13,0,5,24,24,0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    def txt(begin,end,style,y,value,wrap=21):
+        value=r"\N".join(textwrap.wrap(value,wrap,break_long_words=True,break_on_hyphens=False))
+        return event(begin,end,style,rf"{{\pos({w//2},{round(h*y)})\fad(250,250)}}"+value)
+    head+=txt(0,d,"Brand",.05,m["title"],40)
+    head+=txt(0,d*.31,"Head",.105,ad["hook"])
+    head+=txt(d*.30,d*.73,"Head",.103,ad["feature"])
+    head+=txt(d*.14,d*.74,"Link",.875,ad["notice"],44)
+    head+=txt(d*.76,d,"CTA",.56,ad["cta"],22)
+    head+=txt(d*.81,d,"Badge",.75,"Telegram")
+    if ad["link"]: head+=txt(d*.82,d,"Link",.825,ad["link"],40)
+    path.write_text(head,encoding="utf-8")
+
+def ad_image_input(name,fps,codec):
+    return ["-protocol_whitelist","file,pipe","-f","image2","-c:v",codec,"-loop","1","-framerate",str(fps),"-i",name]
+
+def ad_codec(path):
+    with path.open("rb") as f: magic=f.read(16)
+    if magic.startswith(b"\xff\xd8"): return "mjpeg"
+    if magic.startswith(b"\x89PNG"): return "png"
+    if magic.startswith(b"RIFF") and magic[8:12]==b"WEBP": return "webp"
+    raise ValueError("Підтримуються PNG, JPEG і WebP")
+
+def render_ad(j):
+    p=job_path(j);m=j["manifest"];ad=m["ad"];w=m["quality"];h=w*16//9;fps=m["fps"];d=m["duration"];target=d*fps
+    pw=round(w*.52/2)*2;ph=pw*2;border=max(6,round(pw*.025/2)*2);sw=pw-2*border;sh=ph-2*border
+    update(j,stage="Підготовка рекламної анімації",percent=3)
+    ad_assets(p,ad,pw,ph);ad_ass(p/"ad.ass",m,w,h)
+    inputs=ad_image_input("adbg.png",fps,"png")
+    if m["scenes"][0]["kind"]=="video": inputs+=["-stream_loop","-1",*video_input(0,0)]
+    else: inputs+=ad_image_input("asset0",fps,ad_codec(p/"asset0"))
+    inputs+=ad_image_input("admask.png",fps,"png")
+    inputs+=ad_image_input("asset1",fps,ad_codec(p/"asset1"))
+    if m["audio"]: inputs+=["-protocol_whitelist","file,pipe","-f","wav","-i","assetaudio"]
+    if ad["scroll"]:
+        pos=f"min(max((t-{d*.015:.5f})/{d*.76:.5f},0),1)";pos=f"1-({pos})" if ad["reverse"] else pos
+        sc=f"scale={sw}:-2,pad={sw}:max(ih\\,{sh}):0:0:color=0x141619,crop={sw}:{sh}:0:'(ih-oh)*({pos})'"
+    else: sc=f"scale={sw}:{sh}:force_original_aspect_ratio=increase,crop={sw}:{sh}"
+    logo=round(w*.50/2)*2
+    filters=[
+      f"[0:v]scale={w}:{h},setsar=1,format=yuv420p[bg]",
+      f"[1:v]fps={fps},{sc},setsar=1,pad={pw}:{ph}:{border}:{border}:color=0x292d34,format=rgba[front]",
+      f"[2:v]scale={pw}:{ph},format=gray[mask]",
+      f"[front][mask]alphamerge,rotate='-0.09+0.13*sin(2*PI*t/{d})':ow={pw+ph//3}:oh={ph+pw//3}:c=none,fade=t=out:st={d*.70:.3f}:d={d*.17:.3f}:alpha=1[phone]",
+      f"[bg][phone]overlay=x='(W-w)/2+{round(w*.03)}*sin(2*PI*t/{d})':y='(H-h)/2+{round(h*.017)}*sin(3*PI*t/{d})':eval=frame:enable='lt(t,{d*.88:.3f})'[base]",
+      f"[3:v]scale={logo}:{logo},format=rgba,fade=t=in:st={d*.74:.3f}:d={d*.10:.3f}:alpha=1[brand]",
+      f"[base][brand]overlay=x=(W-w)/2:y={round(h*.215)}:enable='gte(t,{d*.74:.3f})',ass=ad.ass,format=yuv420p[out]"
+    ]
+    args=[*inputs,"-filter_complex",";".join(filters),"-map","[out]"]
+    if m["audio"]: args+=["-map","4:a:0","-af","apad","-c:a","aac","-b:a","160k"]
+    else: args+=["-an"]
+    ff(j,[*args,"-frames:v",str(target),"-t",str(d),"-c:v","libx264","-preset","veryfast","-crf","20","-threads",str(THREADS),"-pix_fmt","yuv420p","-movflags","+faststart","result.mp4"],"Реклама · рендеринг на VPS",d,5,92)
+    probe=json.loads(subprocess.check_output(["ffprobe","-v","error","-show_streams","-show_format","-of","json","result.mp4"],cwd=p,timeout=20))
+    stream=next(x for x in probe["streams"] if x["codec_type"]=="video")
+    n=int(stream.get("nb_frames",0));actual=float(probe["format"]["duration"]);rate=stream["avg_frame_rate"].split("/")
+    if n!=target or abs(actual-d)>.2 or int(rate[0])/int(rate[1])!=fps: raise RuntimeError("Некоректна тривалість або FPS реклами")
+    if m["audio"] and not any(x["codec_type"]=="audio" for x in probe["streams"]): raise RuntimeError("Немає аудіо")
+    update(j,status="done",stage="Готово",percent=100,frames=n,duration=actual,size=(p/"result.mp4").stat().st_size)
 
 def job_path(j): return ROOT/j["id"]
 def save(j):
@@ -139,7 +258,9 @@ def moving_clip(j,i,s,seconds,w,area,fps,base):
 
 def render(j):
     try:
-        p=job_path(j);m=j["manifest"];q=m["quality"];fps=m["fps"];w,h=(q*16//9,q) if m["format"]=="wide" else (q,q*16//9);w-=w%2;h-=h%2
+        p=job_path(j);m=j["manifest"];
+        if m.get("style")=="ad": return render_ad(j)
+        q=m["quality"];fps=m["fps"];w,h=(q*16//9,q) if m["format"]=="wide" else (q,q*16//9);w-=w%2;h-=h%2
         offset=0; baseframes=0; target=round(m["duration"]*fps)
         for i,s in enumerate(m["scenes"]):
             frames=max(1,(target if i==len(m["scenes"])-1 else round((offset+s["duration"])*fps))-baseframes)
@@ -208,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
     def handle_action(self):
         if not self.auth(): return self.reply(403,{"error":"Unauthorized"})
         p=urlparse(self.path);q=parse_qs(p.query);action=p.path.strip("/");jid=q.get("id",[""])[0]
-        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
+        if action=="health" and self.command=="GET": return self.reply(200,{"ready":True,"motionFix":True,"ads":True,"active":any(j["status"] in ("rendering","uploading") for j in JOBS.values())})
         if action=="create" and self.command=="POST":
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=65536: return self.reply(413,{"error":"Invalid manifest length"})
@@ -286,3 +407,4 @@ if __name__=="__main__":
             with LOCK: prune()
     threading.Thread(target=maintenance,daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1",PORT),Handler).serve_forever()
+
