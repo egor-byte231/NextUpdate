@@ -280,7 +280,22 @@ $("speak").onclick=async()=>{
  try{const ac=await context(),result=await synthesize(parts);clips=toBuffers(ac,result);actualVoice=result.backend;segments=parts;total=clips.reduce((n,x)=>n+x.duration,0);$("duration").textContent=clock(total);state("Озвучено");say("Озвучення готове · "+result.backend.toUpperCase()+". Можна переглянути та створити відео.");task("Озвучення готове",100,"Тривалість: "+clock(total)+" · "+result.backend.toUpperCase(),"done");if(typeof historySaveCurrent==="function")void historySaveCurrent()}
  catch(e){resetAudio();say(e.message);taskError(e.message)}finally{busy=false;voiceBusy=false;buttons();draw(0);if(voiceIsEleven())void checkEleven()}
 };
-$("audio").onchange=async()=>{const f=$("audio").files[0];if(!f)return;if(f.size>30*1024*1024){say("Аудіо має бути менше 30 МБ.");return}resetAudio();busy=true;buttons();task("Завантаження власної озвучки",null,f.name+" · декодування аудіо");try{const ac=await context(),buf=await ac.decodeAudioData(await f.arrayBuffer());if(buf.duration>180)throw Error("Озвучка має бути до 3 хвилин.");clips=[buf];actualVoice="Власна озвучка";segments=[""];total=buf.duration;$("subs").checked=false;$("duration").textContent=clock(total);state("Озвучено");task("Озвучення готове",100,"Тривалість "+clock(total),"done");say("Власна озвучка завантажена; автоматичні субтитри вимкнені, бо немає часових міток.");if(typeof historySaveCurrent==="function")void historySaveCurrent()}catch(e){resetAudio();taskError(e.message);say(e.message)}finally{busy=false;buttons();draw(0)}};
+async function loadOwnAudio(f){
+ if(!f||busy||running||mediaWorking())return false;
+ if(f.size>30*1024*1024){taskError("Аудіо має бути менше 30 МБ.");return false}
+ busy=true;buttons();task("Завантаження власної озвучки",null,f.name+" · декодування аудіо");
+ try{
+  const ac=await context(),buf=await ac.decodeAudioData(await f.arrayBuffer());
+  if(!Number.isFinite(buf.duration)||buf.duration<=0||buf.duration>180)throw Error("Озвучка має бути до 3 хвилин.");
+  if(typeof historyNewProject==="function")historyNewProject();resetAudio();clips=[buf];actualVoice="Власна озвучка · "+f.name;segments=[""];total=buf.duration;
+  $("subs").checked=false;$("duration").textContent=clock(total);state("Озвучено");task("Озвучення готове",100,"Тривалість "+clock(total),"done");
+  say("Власна озвучка завантажена; автоматичні субтитри вимкнено, бо немає часових міток.");
+  if(typeof historySaveCurrent==="function")void historySaveCurrent();return true
+ }catch(e){taskError(e.message);say(e.message);return false}
+ finally{busy=false;buttons();draw(0)}
+}
+$("audio").onchange=async()=>{const f=$("audio").files?.[0];await loadOwnAudio(f);$("audio").value=""};
+if($("montageAudioFile"))$("montageAudioFile").onchange=async()=>{const f=$("montageAudioFile").files?.[0];await loadOwnAudio(f);$("montageAudioFile").value=""};
 function removeVisual(){if(visual?.tagName==="VIDEO")visual.pause();if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=null;visualBlob=null;$("media").value="";$("rights").checked=false;resetOutput();buttons();draw(0)}
 $("remove").onclick=removeVisual;$("media").onchange=async()=>{const f=$("media").files[0];if(!f)return;if(typeof clearMediaScenes==="function")clearMediaScenes();if(f.size>100*1024*1024){say("Медіа має бути менше 100 МБ.");return}if(visualURL)URL.revokeObjectURL(visualURL);visual=null;visualURL=URL.createObjectURL(f);visualBlob=f;$("rights").checked=false;resetOutput();try{if(f.type.startsWith("image/")){const im=new Image();im.src=visualURL;await im.decode();visual=im}else if(f.type.startsWith("video/")){const v=document.createElement("video");v.muted=true;v.loop=true;v.playsInline=true;v.src=visualURL;await new Promise((ok,no)=>{v.onloadeddata=ok;v.onerror=no});visual=v}else throw Error("Непідтримуваний файл");say("Медіа додано. Підтверди право на його використання.");if(typeof historySaveCurrent==="function")void historySaveCurrent()}catch{removeVisual();say("Не вдалося відкрити медіа.")}buttons();draw(0)};
 function codec(withAudio=true){if(!window.MediaRecorder||!canvas.captureStream)return null;return (withAudio?["video/mp4;codecs=avc1.4d4028,mp4a.40.2","video/mp4","video/mp4;codecs=avc1.640028,mp4a.40.2","video/webm;codecs=vp8,opus","video/webm;codecs=vp9,opus","video/webm"]:["video/mp4;codecs=avc1.4d4028","video/mp4","video/mp4;codecs=avc1.640028","video/webm;codecs=vp8","video/webm;codecs=vp9","video/webm"]).find(t=>MediaRecorder.isTypeSupported(t))||null}
